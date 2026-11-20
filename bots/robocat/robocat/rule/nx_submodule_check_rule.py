@@ -19,6 +19,7 @@ from robocat.rule.helpers.stateful_checker_helpers import (
     CheckError,
     ErrorCheckResult,
     StoredCheckResults,
+    open_problem_lines,
 )
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,10 @@ class NxSubmoduleCheckRule(CheckChangesMixin, BaseRule):
         assert config.nx_submodule_check_rule is not None, (
             "NxSubmoduleCheckRule requires the \"nx_submodule_check_rule\" configuration section")
         self._submodule_dirs = config.nx_submodule_check_rule.nx_submodule_dirs
+
+    def explain_failure(self, mr_manager: MergeRequestManager) -> list[str]:
+        """The unresolved problem threads of the check, with links."""
+        return open_problem_lines(mr_manager, NxSubmoduleStoredCheckResults)
 
     def _execute(self, mr_manager: MergeRequestManager) -> RuleExecutionResultClass:
         logger.debug(f"Executing Nx Submodule(s) check on {mr_manager}...")

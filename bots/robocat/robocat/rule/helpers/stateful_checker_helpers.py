@@ -4,7 +4,7 @@
 from abc import ABCMeta, abstractmethod
 from dataclasses import dataclass, field
 
-from robocat.comments import Comment
+from robocat.comments import Comment, Emoji
 from robocat.merge_request_manager import MergeRequestManager
 from robocat.note import Note
 
@@ -75,6 +75,15 @@ class StoredCheckResults:
 
     def was_never_checked(self) -> bool:
         return self._last_checked_revision_sha is None
+
+
+def open_problem_lines(
+        mr_manager: MergeRequestManager, results_class: type[StoredCheckResults]) -> list[str]:
+    """A line with a link for each unresolved problem thread of a check."""
+    url = mr_manager.data.url
+    return [f":{Emoji.CHECK_FAILED}: [{note.message_id.value.title}]({url}#note_{note.note_id})"
+            for note in results_class(mr_manager).get_error_notes(unresolved_only=True)
+            if note.message_id is not None]
 
 
 class CheckChangesMixin(metaclass=ABCMeta):

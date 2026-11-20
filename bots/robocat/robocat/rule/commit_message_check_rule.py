@@ -21,6 +21,7 @@ from robocat.rule.helpers.stateful_checker_helpers import (
     CheckError,
     ErrorCheckResult,
     StoredCheckResults,
+    open_problem_lines,
 )
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,10 @@ class CommitMessageCheckRule(CheckChangesMixin, BaseRule):
             for rule in approve_ruleset.rules]
         logger.info(
             f"Commit message check rule created. Approvers list is {self._approve_rules!r}")
+
+    def explain_failure(self, mr_manager: MergeRequestManager) -> list[str]:
+        """The unresolved problem threads of the check, with links."""
+        return open_problem_lines(mr_manager, CommitMessageStoredCheckResults)
 
     def _execute(self, mr_manager: MergeRequestManager) -> RuleExecutionResultClass:
         logger.debug(f"Executing check commit message rule on {mr_manager}...")

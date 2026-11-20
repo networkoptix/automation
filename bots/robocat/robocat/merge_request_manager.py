@@ -137,6 +137,19 @@ class MergeRequestManager:
             issue_keys=issue_keys
         )
 
+    def last_pipeline(self) -> Pipeline | None:
+        """The newest pipeline of the MR that was not skipped."""
+        return self._get_last_pipeline()
+
+    @property
+    def detailed_merge_status(self) -> str:
+        """GitLab's reason why the MR can or cannot be merged now."""
+        return self._mr.detailed_merge_status
+
+    def approval_counts(self) -> tuple[int | None, int]:
+        """The approvals left (None when GitLab answers inconsistently) and required."""
+        return self._approvals_left(), self._mr.get_approvals_info().approvals_required
+
     def get_last_pipeline_status(self) -> PipelineStatus | None:
         if pipeline := self._get_last_pipeline():
             return pipeline.status

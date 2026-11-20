@@ -116,6 +116,10 @@ class BaseRule(metaclass=ABCMeta):
         """
         return self.ExecutionResult.rule_not_implemented
 
+    def explain_failure(self, mr_manager: MergeRequestManager) -> list[str]:
+        """The details of a failed result, one line each, for the process command result."""
+        return []
+
     def preliminary_check_result(self, mr_data: MergeRequestData) -> RuleExecutionResultClass:
         if mr_data.is_merged:
             return self.ExecutionResult.merged

@@ -413,6 +413,11 @@ class MergeRequest:
         return self._gitlab_mr.approvals.get().approvals_required
 
     @property
+    def detailed_merge_status(self) -> str:
+        """GitLab's reason why the MR can or cannot be merged now."""
+        return self._gitlab_mr.detailed_merge_status
+
+    @property
     def is_rebase_needed(self) -> bool:
         return self._gitlab_mr.detailed_merge_status == "need_rebase"
 

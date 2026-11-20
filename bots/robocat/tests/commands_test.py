@@ -108,7 +108,8 @@ class TestRobocatCommands:
         assert len(pipelines) == 1, "New pipeline created"
         assert pipelines[0]["status"] == "failed", f"Got pipelines: {pipelines}"
 
-    @pytest.mark.parametrize(("jira_issues", "mr_state"), [
+    @pytest.mark.parametrize((
+            "jira_issues", "mr_state", "expected_state", "expected_lines", "expected_summary"), [
         ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "In progress"}], {
             "title": GOOD_README_COMMIT_NEW_FILE["message"].partition("\n\n")[0],
             "description": GOOD_README_COMMIT_NEW_FILE["message"].partition("\n\n")[1],
@@ -117,9 +118,83 @@ class TestRobocatCommands:
             "commits_list": [GOOD_README_COMMIT_NEW_FILE],
             "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
             "squash": False
-        })
+        }, "merged", [
+            "- :white_check_mark: `essential`: Essential rule check hasn't found any problems",
+            "- :white_check_mark: `nx_submodule`: Nx Submodule check hasn't find any problems",
+            "- :white_check_mark: `commit_message`: No changes in open source files",
+            "- :white_check_mark: `job_status`: MR is approved by the authorized approvers",
+            "- :white_check_mark: `workflow`: Workflow requirements are ok",
+        ], "**All checks passed.** Robocat merged the MR."),
+        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "In progress"}], {
+            "title": GOOD_README_COMMIT_NEW_FILE["message"].partition("\n\n")[0],
+            "description": GOOD_README_COMMIT_NEW_FILE["message"].partition("\n\n")[1],
+            "blocking_discussions_resolved": True,
+            "needed_approvers_number": 1,
+            "commits_list": [GOOD_README_COMMIT_NEW_FILE],
+            "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
+            "squash": False
+        }, "opened", [
+            "- :x: `essential`: Not approved",
+            "  - :white_check_mark: Draft: the MR is ready",
+            "  - :white_check_mark: Conflicts: none with `master`",
+            "  - :x: Approvals: 1 of 2. 1 more needed.",
+            "  - :white_check_mark: Pipeline: the last pipeline passed",
+            "  - :white_check_mark: Threads: all threads are resolved",
+            "- :white_check_mark: `nx_submodule`: Nx Submodule check hasn't find any problems",
+            "- :white_check_mark: `commit_message`: No changes in open source files",
+            "- :white_check_mark: `job_status`: MR is approved by the authorized approvers",
+            "- :white_check_mark: `workflow`: Workflow requirements are ok",
+        ], "**Not merged yet.** Robocat merges the MR when all checks pass. "
+            "See the checks marked with :x:."),
+        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["vms_5.1"], "state": "In progress"}], {
+            "title": GOOD_README_COMMIT_NEW_FILE["message"].partition("\n\n")[0],
+            "description": GOOD_README_COMMIT_NEW_FILE["message"].partition("\n\n")[1],
+            "blocking_discussions_resolved": True,
+            "needed_approvers_number": 1,
+            "commits_list": [GOOD_README_COMMIT_NEW_FILE],
+            "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
+            "squash": False
+        }, "opened", [
+            "- :x: `essential`: Not approved",
+            "  - :white_check_mark: Draft: the MR is ready",
+            "  - :white_check_mark: Conflicts: none with `master`",
+            "  - :x: Approvals: 1 of 2. 1 more needed.",
+            "  - :white_check_mark: Pipeline: the last pipeline passed",
+            "  - :x: Threads: some threads are not resolved. Resolve them.",
+            "- :white_check_mark: `nx_submodule`: Nx Submodule check hasn't find any problems",
+            "- :white_check_mark: `commit_message`: No changes in open source files",
+            "- :white_check_mark: `job_status`: MR is approved by the authorized approvers",
+            "- :x: `workflow`: Problems with the attached Jira Issues",
+            "  - :x: [Jira workflow check failed](#note_1)",
+            "  - :x: [Jira workflow check failed](#note_1)",
+        ], "**Not merged yet.** Robocat merges the MR when all checks pass. "
+            "See the checks marked with :x:."),
+        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "In progress"}], {
+            "title": GOOD_README_COMMIT_NEW_FILE["message"].partition("\n\n")[0],
+            "description": GOOD_README_COMMIT_NEW_FILE["message"].partition("\n\n")[1],
+            "blocking_discussions_resolved": True,
+            "needed_approvers_number": 0,
+            "commits_list": [GOOD_README_COMMIT_NEW_FILE],
+            "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
+            "squash": False,
+            "detailed_merge_status": "need_rebase",
+        }, "opened", [
+            "- :white_check_mark: `essential`: Essential rule check hasn't found any problems",
+            "- :white_check_mark: `nx_submodule`: Nx Submodule check hasn't find any problems",
+            "- :white_check_mark: `commit_message`: No changes in open source files",
+            "- :white_check_mark: `job_status`: MR is approved by the authorized approvers",
+            "- :white_check_mark: `workflow`: Workflow requirements are ok",
+        ], "**All checks passed**, but the MR is not merged yet: it needs a rebase or a "
+            "pipeline first, or GitLab refuses the merge now. GitLab merge status: "
+            "`need_rebase`."),
     ])
-    def test_process_unmerged(self, bot: Bot, mr: MergeRequestMock):
+    def test_process_unmerged(
+            self,
+            bot: Bot,
+            mr: MergeRequestMock,
+            expected_state: str,
+            expected_lines: list[str],
+            expected_summary: str):
         payload = GitlabCommentEventData(
             mr_id=mr.iid, mr_state=mr.state, added_comment=f"@{BOT_USERNAME} follow-up")
         event_data = GitlabEventData(payload=payload, event_type=GitlabEventType.comment)
@@ -132,7 +207,12 @@ class TestRobocatCommands:
             mr_id=mr.iid, mr_state=mr.state, added_comment=f"@{BOT_USERNAME} process")
         event_data = GitlabEventData(payload=payload, event_type=GitlabEventType.comment)
         bot.process_event(event_data)
-        assert mr.state == "merged"
+        assert mr.state == expected_state
+        process_result = mr.mock_comments()[-1]
+        assert "Process command result" in process_result
+        lines = [line for line in process_result.splitlines() if line.lstrip().startswith("- ")]
+        assert lines == expected_lines
+        assert expected_summary in process_result.splitlines()
 
     @pytest.mark.parametrize(("jira_issues", "mr_state", "command"), [
         (
@@ -206,7 +286,15 @@ class TestRobocatCommands:
         bot.process_event(event_data)
 
         comments = mr.mock_comments()
-        assert len(comments) == 2, f"Got comments: {comments}"
+        expected_count = 3 if command == "process" else 2
+        assert len(comments) == expected_count, f"Got comments: {comments}"
+        if command == "process":
+            assert [line for line in comments[-1].splitlines() if line.startswith("- ")] == [
+                "- :white_check_mark: `follow_up`: All operations completed successfully",
+                "- :x: `post_processing`: Some of operations failed",
+            ]
+            assert "**The MR is merged.** Some actions after the merge are not done." in (
+                comments[-1].splitlines())
         assert f":{Emoji.NOTIFICATION}:" in comments[0], (
             f"First comment: {comments[0]}.")
 

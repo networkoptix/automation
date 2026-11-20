@@ -6,6 +6,7 @@ from enum import Enum
 from automation_tools.mr_data_structures import ApprovalRequirements
 
 from robocat.action_reasons import CheckFailureReason, WaitReason
+from robocat.comments import Emoji
 from robocat.merge_request_manager import MergeRequestManager
 from robocat.pipeline import PipelineStatus
 from robocat.rule.base_rule import BaseRule, RuleExecutionResultClass
@@ -44,6 +45,47 @@ class EssentialRule(BaseRule):
             "rebase_in_progress": "Rebase in progress",
             "unresolved_threads": "Unresolved threads found",
         })
+
+    def explain_failure(self, mr_manager: MergeRequestManager) -> list[str]:
+        """Each step of the rule now, with its pass or fail mark and what to do."""
+        mr_data = mr_manager.data
+        target = mr_data.target_branch
+        steps: list[tuple[bool, str]] = []
+        if not mr_data.has_commits:
+            steps.append((False, "Commits: the MR has no commits. Push the changes."))
+        steps.append((not mr_data.work_in_progress, "Draft: the MR is ready" if not
+                      mr_data.work_in_progress else "Draft: the MR is a draft. Mark it as ready."))
+        steps.append((not mr_data.has_conflicts, f"Conflicts: none with `{target}`" if not
+                      mr_data.has_conflicts else
+                      f"Conflicts: the MR conflicts with `{target}`. Rebase it and fix them."))
+        approvals_left, approvals_required = mr_manager.approval_counts()
+        if approvals_left is None:
+            steps.append((False, "Approvals: GitLab gives no approval count now. Robocat checks "
+                                 "again on the next event."))
+        else:
+            given = max(approvals_required - approvals_left, 0)
+            steps.append((approvals_left == 0, f"Approvals: {given} of {approvals_required}" + (
+                f". {approvals_left} more needed." if approvals_left else "")))
+        pipeline = mr_manager.last_pipeline()
+        if pipeline is None:
+            steps.append((False, "Pipeline: the MR has no pipeline yet."))
+        else:
+            link = (f"[the last pipeline]({pipeline.web_url})" if pipeline.web_url
+                    else "the last pipeline")
+            steps.append({
+                PipelineStatus.succeeded: (True, f"Pipeline: {link} passed"),
+                PipelineStatus.running: (
+                    False, f"Pipeline: {link} is running. Wait until it ends."),
+                PipelineStatus.failed: (
+                    False, f"Pipeline: {link} failed. Fix the failed jobs or run it again."),
+            }.get(pipeline.status, (False, f"Pipeline: {link} is {pipeline.status.name}")))
+        steps.append((mr_data.blocking_discussions_resolved, "Threads: all threads are resolved"
+                      if mr_data.blocking_discussions_resolved
+                      else "Threads: some threads are not resolved. Resolve them."))
+        if mr_manager.rebase_in_progress:
+            steps.append((False, "Rebase: GitLab is rebasing the MR. Wait until it ends."))
+        return [f":{Emoji.CHECK_PASSED if passed else Emoji.CHECK_FAILED}: {text}"
+                for passed, text in steps]
 
     def _execute(self, mr_manager: MergeRequestManager) -> RuleExecutionResultClass:
         logger.debug(f"Executing essential rule with {mr_manager}...")

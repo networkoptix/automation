@@ -14,7 +14,10 @@ from robocat.config import Config
 from robocat.merge_request_manager import MergeRequestManager
 from robocat.project_manager import ProjectManager
 from robocat.rule.base_rule import BaseRule, RuleExecutionResultClass
-from robocat.rule.helpers.stateful_checker_helpers import StoredCheckResults
+from robocat.rule.helpers.stateful_checker_helpers import (
+    StoredCheckResults,
+    open_problem_lines,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +93,10 @@ class WorkflowCheckRule(BaseRule):
             list(self.config.jira.project_mapping.keys())
             if self.config.jira.project_mapping
             else (self.config.jira.project_keys or []))
+
+    def explain_failure(self, mr_manager: MergeRequestManager) -> list[str]:
+        """The unresolved problem threads of the check, with links."""
+        return open_problem_lines(mr_manager, WorkflowStoredCheckResults)
 
     def _execute(self, mr_manager: MergeRequestManager) -> RuleExecutionResultClass:
         logger.debug(f"Executing Jira Issue check rule with {mr_manager}...")

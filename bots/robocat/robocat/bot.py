@@ -22,7 +22,7 @@ from automation_tools.utils import merge_dicts
 
 import robocat.commands.parser
 import robocat.comments
-from robocat.comments import Comment
+from robocat.comments import Comment, Emoji
 from robocat.config import Config
 from robocat.gitlab import logged_in_user
 from robocat.gitlab_events import (
@@ -40,6 +40,7 @@ from robocat.note import find_last_comment
 from robocat.pipeline import Job, JobStatus, Pipeline, PipelineStatus, PlayPipelineError
 from robocat.project_manager import ProjectManager
 from robocat.rule import ALL_RULES
+from robocat.rule.base_rule import RuleExecutionResultClass
 
 # Per-repo config and the Jira workflow names of each Jira Project live in the proprietary
 # section (bots/robocat/robocat_config) and are baked into the deployment image. Open-source
@@ -55,6 +56,13 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 MR_POLL_RATE_S = 30
+
+
+def explain_rule_results(results: dict[str, RuleExecutionResultClass]) -> list[str]:
+    """One line for each rule: a pass or fail mark, its name and its result."""
+    return [
+        f":{Emoji.CHECK_PASSED if result else Emoji.CHECK_FAILED}: `{rule}`: {result.value}"
+        for rule, result in results.items()]
 
 
 class Bot(threading.Thread):
@@ -147,18 +155,43 @@ class Bot(threading.Thread):
         except KeyError:
             logger.warning("Can't set BOT_GIT_REPO environment variable.")
 
-    def handle(self, mr_manager: MergeRequestManager):
+    def handle(self, mr_manager: MergeRequestManager) -> tuple[list[str], str]:
+        """Process the MR; return a line for each check and a summary of the result."""
+        checks: list[str] = []
+        summary = "**The MR is merged.** Robocat finishes the actions after the merge."
         if not mr_manager.is_post_merging_unfinished():
             if not self._do_pre_processing_actions(mr_manager):
-                return
+                return [], "GitLab still makes the diff of this MR. Try again later."
 
-            if not self._execute_rules(mr_manager, self.PRE_MERGE_RULES):
-                return
+            results = self._execute_rules(mr_manager, self.PRE_MERGE_RULES)
+            checks = self._explain_rule_results(mr_manager, results)
+            if not all(results.values()):
+                return checks, (
+                    "**Not merged yet.** Robocat merges the MR when all checks pass. "
+                    f"See the checks marked with :{Emoji.CHECK_FAILED}:.")
 
             if not self._try_merge(mr_manager):
-                return
+                return checks, (
+                    "**All checks passed**, but the MR is not merged yet: it needs a rebase or a "
+                    "pipeline first, or GitLab refuses the merge now. GitLab merge status: "
+                    f"`{mr_manager.detailed_merge_status}`.")
+            summary = "**All checks passed.** Robocat merged the MR."
 
         self._execute_post_merge_rules(mr_manager)
+        return checks, summary
+
+    def _explain_rule_results(
+            self, mr_manager: MergeRequestManager,
+            results: dict[str, RuleExecutionResultClass]) -> list[str]:
+        """A line for each rule, with the details of a failed rule below it."""
+        lines = []
+        for line, (rule, result) in zip(
+                explain_rule_results(results), results.items(), strict=True):
+            lines.append(f"- {line}")
+            if not result:
+                details = self._rules[rule].explain_failure(mr_manager)
+                lines += [f"  - {detail}" for detail in details]
+        return lines
 
     def _do_pre_processing_actions(self, mr_manager: MergeRequestManager) -> bool:
         logger.debug(f"{mr_manager}: Pre-processing")
@@ -182,7 +215,11 @@ class Bot(threading.Thread):
         # - adding to MR initial Robocat message (move from essential rule).
         return True
 
-    def _execute_rules(self, mr_manager: MergeRequestManager, rules: list[str]) -> bool:
+    def _execute_rules(
+            self,
+            mr_manager: MergeRequestManager,
+            rules: list[str]) -> dict[str, RuleExecutionResultClass]:
+        """Execute the enabled rules on the MR; return the result of each executed rule."""
         def _execute(rule):
             result = rule.execute(mr_manager)
             logger.debug(f"[{rule.identifier}] {mr_manager}: {result}")
@@ -190,11 +227,10 @@ class Bot(threading.Thread):
 
         if not (rules_to_execute := [rule for rule in rules if rule in self._rules]):
             logger.debug(f"{mr_manager}: No rule to execute.")
-            return True
+            return {}
 
         logger.debug(f"{mr_manager}: Executing rules: {', '.join(rules_to_execute)}.")
-        results = [_execute(self._rules[rule]) for rule in rules_to_execute]
-        return all(results)
+        return {rule: _execute(self._rules[rule]) for rule in rules_to_execute}
 
     def _try_merge(self, mr_manager: MergeRequestManager) -> bool:
         logger.debug(f"{mr_manager}: Prepare merge")
@@ -393,10 +429,19 @@ class Bot(threading.Thread):
                 jira=self._jira)
             if command.should_handle_mr_after_run:
                 if mr_manager.data.is_merged:
-                    self._execute_rules(mr_manager, self.POST_MERGE_RULES)
+                    results = self._execute_rules(mr_manager, self.POST_MERGE_RULES)
+                    checks = self._explain_rule_results(mr_manager, results)
+                    summary = "**The MR is merged.** " + (
+                        "All actions after the merge are done." if all(results.values())
+                        else "Some actions after the merge are not done.")
                 else:
-                    self._handle_mr_if_needed(
-                        current_mr_state="opened", previous_mr_state="", mr_manager=mr_manager)
+                    checks, summary = self.handle(mr_manager)
+                mr_manager.add_comment(robocat.comments.Message(
+                    id=Comment.CommandProcessResult,
+                    params={
+                        "checks": "\n".join(checks),
+                        "summary": summary,
+                    }))
 
     def _process_pipeline_event(
             self, payload: GitlabPipelineEventData, mr_manager: MergeRequestManager):

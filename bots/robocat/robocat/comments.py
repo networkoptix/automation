@@ -18,6 +18,8 @@ class Emoji(StrEnum):  # No @unique: names that share an emoji become aliases of
     AUTOCHECK_FAILED = "stop_sign"
     AUTOCHECK_OK = "white_check_mark"
     MERGED = "white_check_mark"
+    CHECK_PASSED = "white_check_mark"
+    CHECK_FAILED = "x"
     FOLLOWUP_CREATED = "arrow_heading_down"
     FOLLOWUP_CREATION_FAILED = "x"
     FOLLOWUP_MERGE_REQUEST = "fast_forward"  # Also a reaction: a follow-up MR made by Robocat.
@@ -354,6 +356,16 @@ needed.
         title="User command action",
         emoji=Emoji.NOTIFICATION,
         text="Re-checking Merge Request")
+    CommandProcessResult = CommentTemplate(
+        title="Process command result",
+        emoji=Emoji.NOTIFICATION,
+        text="""
+Robocat checked this Merge Request again because of the `process` command.
+
+{checks}
+
+{summary}
+""")
     CommandRunPipeline = CommentTemplate(
         title="User command action",
         emoji=Emoji.NOTIFICATION,

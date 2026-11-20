@@ -20,6 +20,7 @@ from robocat.rule.helpers.stateful_checker_helpers import (
     CheckError,
     ErrorCheckResult,
     StoredCheckResults,
+    open_problem_lines,
 )
 
 logger = logging.getLogger(__name__)
@@ -136,6 +137,10 @@ class JobStatusCheckRule(CheckChangesMixin, BaseRule):
                 job_name=job_name,
                 deleted_files_affect_result=deleted_files_affect_result,
                 ruleset=ruleset)
+
+    def explain_failure(self, mr_manager: MergeRequestManager) -> list[str]:
+        """The unresolved problem threads of the check, with links."""
+        return open_problem_lines(mr_manager, JobStatusStoredCheckResults)
 
     def _execute(self, mr_manager: MergeRequestManager) -> RuleExecutionResultClass:
         logger.debug(f"Executing job status check rule on {mr_manager}...")

@@ -32,6 +32,7 @@ STORED_NAMES = [
     "FollowUpInitialMessage", "MergeRejected", "RebaseRejected",
     "RebaseRejectedSourceBranchMissing", "RebaseRejectedCannotPush",
     "RebaseRejectedForcePushProtected", "WorkflowDescriptionTooLong", "UnassignedFromOldMr",
+    "CommandProcessResult",
 ]
 
 
