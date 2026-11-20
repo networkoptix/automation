@@ -31,10 +31,10 @@ class RuleExecutionResultClass(Enum):
         return {
             "rule_not_implemented": "Rule is not implemented",
             "merged": "MR is already merged",
-            "no_commits": "No commits",
-            "work_in_progress": "Work in progress",
+            "no_commits": "The MR has no commits",
+            "work_in_progress": "The MR is a draft",
             "preliminary_check_passed": "Preliminary check passed",
-            "filtered_out": "Rule execution was filtered out due to configuration",
+            "filtered_out": "Skipped: the MR title matches an excluded pattern",
         }
 
     def __bool__(self):

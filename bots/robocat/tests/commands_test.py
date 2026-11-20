@@ -119,11 +119,12 @@ class TestRobocatCommands:
             "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
             "squash": False
         }, "merged", [
-            "- :white_check_mark: `essential`: Essential rule check hasn't found any problems",
-            "- :white_check_mark: `nx_submodule`: Nx Submodule check hasn't find any problems",
+            "- :white_check_mark: `essential`: Approvals, conflicts, pipeline and threads are OK",
+            "- :white_check_mark: `nx_submodule`: No problems found in the Nx submodule changes",
             "- :white_check_mark: `commit_message`: No changes in open source files",
             "- :white_check_mark: `job_status`: MR is approved by the authorized approvers",
-            "- :white_check_mark: `workflow`: Workflow requirements are ok",
+            "- :white_check_mark: `workflow`: The Jira Issues (fix versions, target branch) and "
+            "the MR title, description and commits follow the workflow rules",
         ], "**All checks passed.** Robocat merged the MR."),
         ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "In progress"}], {
             "title": GOOD_README_COMMIT_NEW_FILE["message"].partition("\n\n")[0],
@@ -134,16 +135,17 @@ class TestRobocatCommands:
             "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
             "squash": False
         }, "opened", [
-            "- :x: `essential`: Not approved",
+            "- :x: `essential`: Not enough approvals",
             "  - :white_check_mark: Draft: the MR is ready",
             "  - :white_check_mark: Conflicts: none with `master`",
             "  - :x: Approvals: 1 of 2. 1 more needed.",
             "  - :white_check_mark: Pipeline: the last pipeline passed",
             "  - :white_check_mark: Threads: all threads are resolved",
-            "- :white_check_mark: `nx_submodule`: Nx Submodule check hasn't find any problems",
+            "- :white_check_mark: `nx_submodule`: No problems found in the Nx submodule changes",
             "- :white_check_mark: `commit_message`: No changes in open source files",
             "- :white_check_mark: `job_status`: MR is approved by the authorized approvers",
-            "- :white_check_mark: `workflow`: Workflow requirements are ok",
+            "- :white_check_mark: `workflow`: The Jira Issues (fix versions, target branch) and "
+            "the MR title, description and commits follow the workflow rules",
         ], "**Not merged yet.** Robocat merges the MR when all checks pass. "
             "See the checks marked with :x:."),
         ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["vms_5.1"], "state": "In progress"}], {
@@ -155,16 +157,17 @@ class TestRobocatCommands:
             "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
             "squash": False
         }, "opened", [
-            "- :x: `essential`: Not approved",
+            "- :x: `essential`: Not enough approvals",
             "  - :white_check_mark: Draft: the MR is ready",
             "  - :white_check_mark: Conflicts: none with `master`",
             "  - :x: Approvals: 1 of 2. 1 more needed.",
             "  - :white_check_mark: Pipeline: the last pipeline passed",
             "  - :x: Threads: some threads are not resolved. Resolve them.",
-            "- :white_check_mark: `nx_submodule`: Nx Submodule check hasn't find any problems",
+            "- :white_check_mark: `nx_submodule`: No problems found in the Nx submodule changes",
             "- :white_check_mark: `commit_message`: No changes in open source files",
             "- :white_check_mark: `job_status`: MR is approved by the authorized approvers",
-            "- :x: `workflow`: Problems with the attached Jira Issues",
+            "- :x: `workflow`: The Jira Issues have problems: see the "
+            "\"Jira workflow check failed\" thread",
             "  - :x: [Jira workflow check failed](#note_1)",
             "  - :x: [Jira workflow check failed](#note_1)",
         ], "**Not merged yet.** Robocat merges the MR when all checks pass. "
@@ -179,11 +182,12 @@ class TestRobocatCommands:
             "squash": False,
             "detailed_merge_status": "need_rebase",
         }, "opened", [
-            "- :white_check_mark: `essential`: Essential rule check hasn't found any problems",
-            "- :white_check_mark: `nx_submodule`: Nx Submodule check hasn't find any problems",
+            "- :white_check_mark: `essential`: Approvals, conflicts, pipeline and threads are OK",
+            "- :white_check_mark: `nx_submodule`: No problems found in the Nx submodule changes",
             "- :white_check_mark: `commit_message`: No changes in open source files",
             "- :white_check_mark: `job_status`: MR is approved by the authorized approvers",
-            "- :white_check_mark: `workflow`: Workflow requirements are ok",
+            "- :white_check_mark: `workflow`: The Jira Issues (fix versions, target branch) and "
+            "the MR title, description and commits follow the workflow rules",
         ], "**All checks passed**, but the MR is not merged yet: it needs a rebase or a "
             "pipeline first, or GitLab refuses the merge now. GitLab merge status: "
             "`need_rebase`."),
@@ -290,8 +294,9 @@ class TestRobocatCommands:
         assert len(comments) == expected_count, f"Got comments: {comments}"
         if command == "process":
             assert [line for line in comments[-1].splitlines() if line.startswith("- ")] == [
-                "- :white_check_mark: `follow_up`: All operations completed successfully",
-                "- :x: `post_processing`: Some of operations failed",
+                "- :white_check_mark: `follow_up`: "
+                "The follow-up MRs are created, or none is needed",
+                "- :x: `post_processing`: Some Jira Issues are not moved to QA or closed yet",
             ]
             assert "**The MR is merged.** Some actions after the merge are not done." in (
                 comments[-1].splitlines())

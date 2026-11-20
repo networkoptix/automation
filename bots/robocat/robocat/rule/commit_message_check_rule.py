@@ -67,8 +67,8 @@ class CommitMessageCheckRule(CheckChangesMixin, BaseRule):
         "CommitMessageCheckRuleExecutionResult", {
             "merge_authorized": "MR is approved by the authorized approver",
             "not_applicable": "No changes in open source files",
-            "commit_message_not_ok": "Commit message contains bad words",
-            "commit_message_is_ok": "Commit message check didn't find any problems",
+            "commit_message_not_ok": "The commit message has forbidden words",
+            "commit_message_is_ok": "The commit message is OK",
         })
 
     def __init__(self, config: Config, project_manager: ProjectManager, jira: JiraAccessor):

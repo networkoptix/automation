@@ -35,15 +35,15 @@ class EssentialRule(BaseRule):
 
     ExecutionResult = EssentialRuleExecutionResultClass.create(
         "EssentialRuleExecutionResult", {
-            "essential_rule_ok": "Essential rule check hasn't found any problems",
-            "has_conflicts": "Has conflicts",
-            "not_approved": "Not approved",
-            "pipeline_started": "Pipeline is (re)started",
+            "essential_rule_ok": "Approvals, conflicts, pipeline and threads are OK",
+            "has_conflicts": "The MR has conflicts with the target branch",
+            "not_approved": "Not enough approvals",
+            "pipeline_started": "Robocat started a new pipeline",
             "pipeline_running": "Pipeline is running",
-            "pipeline_failed": "Pipeline failed",
-            "no_suitable_pipeline": "No pipeline is ready to run",
-            "rebase_in_progress": "Rebase in progress",
-            "unresolved_threads": "Unresolved threads found",
+            "pipeline_failed": "The last pipeline failed",
+            "no_suitable_pipeline": "The MR has no pipeline yet",
+            "rebase_in_progress": "GitLab is rebasing the MR",
+            "unresolved_threads": "The MR has unresolved threads",
         })
 
     def explain_failure(self, mr_manager: MergeRequestManager) -> list[str]:

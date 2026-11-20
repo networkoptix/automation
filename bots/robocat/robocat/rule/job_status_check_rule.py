@@ -64,10 +64,10 @@ class JobStatusCheckRule(CheckChangesMixin, BaseRule):
     ExecutionResult = JobStatusCheckRuleExecutionResultClass.create(
         "JobStatusCheckRuleExecutionResult", {
             "merge_authorized": "MR is approved by the authorized approvers",
-            "manual_check_mandatory": "Manual check is mandatory",
-            "checks_passed": (
-                "Job status check rule didn't find any problems; no manual check is required"),
-            "in_progress": "Check is not finished yet",
+            "manual_check_mandatory": (
+                "An authorized approver must approve the open-source changes"),
+            "checks_passed": "The job checks passed; no manual check is needed",
+            "in_progress": "The job checks are not finished yet",
         })
     CHECK_NOT_FINISHED = "check_not_finished"
 

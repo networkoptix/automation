@@ -48,7 +48,9 @@ class JiraStatusRule(BaseRule):
 
     ExecutionResult = JiraStatusRuleExecutionResultClass.create(
         "JiraStatusRuleExecutionResult", {
-            "rule_execution_successful": "Jira Issue statuses follow the draft state of the MR",
+            "rule_execution_successful": (
+                "Robocat moves the Jira Issues with the MR: In Progress for a draft, In Review "
+                "when ready; this never blocks the merge"),
             "not_eligible": "Merged, without commits, or a follow-up MR: no Jira Issue is moved",
         })
 

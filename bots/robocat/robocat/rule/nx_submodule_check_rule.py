@@ -55,8 +55,8 @@ class NxSubmoduleCheckRule(CheckChangesMixin, BaseRule):
 
     ExecutionResult = NxSubmoduleRuleExecutionResultClass.create(
         "NxSubmoduleRuleExecutionResult", {
-            "nx_submodule_check_rule_ok": "Nx Submodule check hasn't find any problems",
-            "invalid_changes": "Invalid changes found",
+            "nx_submodule_check_rule_ok": "No problems found in the Nx submodule changes",
+            "invalid_changes": "The Nx submodule changes have problems: see the threads below",
         })
 
     def __init__(self, config: Config, project_manager: ProjectManager, jira: JiraAccessor):

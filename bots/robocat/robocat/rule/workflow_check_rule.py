@@ -79,10 +79,15 @@ class WorkflowCheckRule(BaseRule):
     ExecutionResult = WorkflowCheckRuleExecutionResultClass.create(
         "WorkflowCheckRuleExecutionResult", {
             "bad_project_list": "Merge Request does not belong to any supported Jira Project",
-            "rule_execution_successful": "Workflow requirements are ok",
-            "jira_issue_problems": "Problems with the attached Jira Issues",
+            "rule_execution_successful": (
+                "The Jira Issues (fix versions, target branch) and the MR title, description "
+                "and commits follow the workflow rules"),
+            "jira_issue_problems": (
+                'The Jira Issues have problems: see the "Jira workflow check failed" thread'),
             "heuristic_warnings": "Possible workflow problems",
-            "inconsistent_descriptions": "MR description is inconsistent with the commit messages",
+            "inconsistent_descriptions": (
+                'The MR title, description or commits do not comply with the rules: see the '
+                '"Merge request title/description does not comply with the rules" thread'),
             "not_applicable": "Only Issues concerning other Projects are mentioned in the MR",
         })
 

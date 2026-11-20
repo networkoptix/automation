@@ -36,9 +36,9 @@ class FollowUpRule(BaseRule):
 
     ExecutionResult = FollowUpRuleExecutionResultClass.create(
         "FollowUpRuleExecutionResult", {
-            "rule_execution_successful": "All operations completed successfully",
+            "rule_execution_successful": "The follow-up MRs are created, or none is needed",
             "not_eligible": "Merge request is not eligible for cherry-pick",
-            "rule_execution_failed": "Some of operations failed",
+            "rule_execution_failed": "Robocat could not create some follow-up MRs",
         })
 
     def __init__(self, config: Config, project_manager: ProjectManager, jira: JiraAccessor):

@@ -39,9 +39,9 @@ class PostProcessingRule(BaseRule):
 
     ExecutionResult = PostProcessingRuleExecutionResultClass.create(
         "PostProcessingRuleExecutionResult", {
-            "rule_execution_successful": "All operations completed successfully",
+            "rule_execution_successful": "The Jira Issues are moved to QA or closed",
             "not_eligible": "Merge request is not eligible for post-processing",
-            "rule_execution_failed": "Some of operations failed",
+            "rule_execution_failed": "Some Jira Issues are not moved to QA or closed yet",
         })
 
     def __init__(self, config: Config, project_manager: ProjectManager, jira: JiraAccessor):
