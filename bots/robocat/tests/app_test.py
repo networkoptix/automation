@@ -1,6 +1,7 @@
 ## Copyright 2018-present Network Optix, Inc. Licensed under MPL 2.0: www.mozilla.org/MPL/2.0/
 
 import asyncio
+import math
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -17,6 +18,7 @@ def _make_job_event(build_status, pipeline_id=12345, build_name="test-job"):
         "project_id": 1,
         "build_stage": "test",
         "build_allow_failure": False,
+        "build_finished_at": "2026-11-24 14:50:53 +0300",
     })
 
 
@@ -56,6 +58,7 @@ class TestJobEventFilter:
             f"but got {app_module.mr_queue.qsize()}")
         item = app_module.mr_queue.get_nowait()
         assert item.payload["status"] == status
+        assert math.isclose(item.event_time, 1795521053.0, rel_tol=0, abs_tol=0.001)
 
     def test_only_terminal_events_queued_under_high_volume(self, clear_queue):
         # Simulate a busy pipeline: many non-terminal transitions per job, few terminal outcomes.
@@ -74,3 +77,12 @@ class TestJobEventFilter:
             f"but got {app_module.mr_queue.qsize()}")
         queued_statuses = [app_module.mr_queue.get_nowait().payload["status"] for _ in range(15)]
         assert set(queued_statuses) == {"success", "failed"}
+
+
+@pytest.mark.parametrize("repo_url", [
+    "git@gitlab.example.com:example/project.git",
+    "https://example-user@gitlab.example.com/example/project.git",
+])
+def test_service_name_has_only_the_repo(repo_url):
+    """The name shows the repo of an SSH or HTTPS url, never the login or host of the url."""
+    assert app_module.service_name(repo_url) == "Workflow Robocat (example/project)"

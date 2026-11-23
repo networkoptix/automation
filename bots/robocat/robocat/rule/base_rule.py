@@ -12,6 +12,7 @@ from automation_tools.jira import JiraAccessor
 from robocat.config import Config
 from robocat.merge_request_manager import MergeRequestData, MergeRequestManager
 from robocat.project_manager import ProjectManager
+from robocat.telemetry.opentelemetry_tracing import RULE_RESULT, RULE_SPAN, tracer
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,9 @@ class BaseRule(metaclass=ABCMeta):
                             f"title matched the pattern {regexp!r}.")
                         return self.ExecutionResult.filtered_out
 
-        result = self._execute(mr_manager)
+        with tracer().start_as_current_span(f"{RULE_SPAN}{self.identifier}") as span:
+            result = self._execute(mr_manager)
+            span.set_attribute(RULE_RESULT, result.name)
 
         processing_time_s = time.time() - time_before_s
         processing_time_message = (

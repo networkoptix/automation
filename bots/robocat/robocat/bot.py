@@ -1,7 +1,6 @@
 ## Copyright 2018-present Network Optix, Inc. Licensed under MPL 2.0: www.mozilla.org/MPL/2.0/
 
 import logging
-import os
 import queue
 import threading
 import time
@@ -41,6 +40,17 @@ from robocat.pipeline import Job, JobStatus, Pipeline, PipelineStatus, PlayPipel
 from robocat.project_manager import ProjectManager
 from robocat.rule import ALL_RULES
 from robocat.rule.base_rule import RuleExecutionResultClass
+from robocat.telemetry.opentelemetry_tracing import (
+    DELIVERY_DELAY_S,
+    EVENT_LABEL,
+    EVENT_SPAN,
+    QUEUE_WAIT_S,
+    name_merge_request,
+    record_failure,
+    step_span,
+    traced_step,
+    tracer,
+)
 
 # Per-repo config and the Jira workflow names of each Jira Project live in the proprietary
 # section (bots/robocat/robocat_config) and are baked into the deployment image. Open-source
@@ -113,7 +123,6 @@ class Bot(threading.Thread):
 
         logger.debug(f"Loaded configuration: {str(self.config)}")
 
-        self._setup_environment()
         self._repo = automation_tools.git.Repo(
             path=Path(self.config.repo.path),
             url=self.config.repo.url,
@@ -143,17 +152,6 @@ class Bot(threading.Thread):
                        if rule.identifier in (self.config.enabled_rules or all_rule_identiers)}
         self._mr_queue = mr_queue
         self._polling = False  # By default assume that we are in the "webhook" mode.
-
-    def _setup_environment(self):
-        # The ServiceNameFilter is created before we have this information. So we need to set it
-        # in the environment, which allows the filter to annotate the service name with the repo,
-        # which in turn makes it possible to filter per-repo instances of Robocat in Graylog.
-        url = self.config.repo.url
-        try:
-            repo = url.split(":")[-1].replace(".git", "")
-            os.environ["BOT_GIT_REPO"] = repo
-        except KeyError:
-            logger.warning("Can't set BOT_GIT_REPO environment variable.")
 
     def handle(self, mr_manager: MergeRequestManager) -> tuple[list[str], str]:
         """Process the MR; return a line for each check and a summary of the result."""
@@ -193,6 +191,7 @@ class Bot(threading.Thread):
                 lines += [f"  - {detail}" for detail in details]
         return lines
 
+    @traced_step("pre-processing")
     def _do_pre_processing_actions(self, mr_manager: MergeRequestManager) -> bool:
         logger.debug(f"{mr_manager}: Pre-processing")
         if mr_manager.data.has_commits and not mr_manager.data.is_prepared:  # No diff yet.
@@ -351,16 +350,26 @@ class Bot(threading.Thread):
                 f"{timedelta(seconds=end_time - start_time)}.")
             logger.log(level=log_level, msg=log_message)
 
-        try:
-            _log_processing_start()
-            if mr_manager := self._create_mr_manager_by_event_data(event_data):
-                self.event_handler[event_data.event_type](
-                    payload=event_data.payload, mr_manager=mr_manager)
-            _log_processing_end()
-        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
-            self._retry_after_network_error(event_data, error)
-        except Exception as e:
-            create_exception_comment(event_data=event_data, exception=e, mr_manager=mr_manager)
+        attributes = {EVENT_LABEL: event_data.label(),
+                      QUEUE_WAIT_S: start_time - event_data.receive_time}
+        if event_data.event_time is not None:
+            attributes[DELIVERY_DELAY_S] = event_data.receive_time - event_data.event_time
+        with tracer().start_as_current_span(
+                f"{EVENT_SPAN}{event_data.event_type.name}", attributes=attributes):
+            try:
+                _log_processing_start()
+                if mr_manager := self._create_mr_manager_by_event_data(event_data):
+                    name_merge_request(mr_manager.data.id)
+                    self.event_handler[event_data.event_type](
+                        payload=event_data.payload, mr_manager=mr_manager)
+                _log_processing_end()
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
+                record_failure(error)
+                self._retry_after_network_error(event_data, error)
+            except Exception as e:
+                record_failure(e)
+                create_exception_comment(
+                    event_data=event_data, exception=e, mr_manager=mr_manager)
 
     def _retry_after_network_error(self, event_data: GitlabEventData, error: Exception):
         """Log a GitLab or Jira network error and process the event again later; no comment."""
@@ -380,6 +389,7 @@ class Bot(threading.Thread):
         timer.daemon = True  # Robocat can stop while it waits.
         timer.start()
 
+    @traced_step("find MR")
     def _create_mr_manager_by_event_data(
             self, event_data: GitlabEventData) -> MergeRequestManager | None:
         if event_data.event_type == GitlabEventType.job:
@@ -422,11 +432,12 @@ class Bot(threading.Thread):
             f'Comment {payload["added_comment"]} parsed as "{command}" command.')
 
         if command:
-            command.run(
-                mr_manager=mr_manager,
-                config=self.config,
-                project_manager=self._project_manager,
-                jira=self._jira)
+            with step_span(f"command {command}"):
+                command.run(
+                    mr_manager=mr_manager,
+                    config=self.config,
+                    project_manager=self._project_manager,
+                    jira=self._jira)
             if command.should_handle_mr_after_run:
                 if mr_manager.data.is_merged:
                     results = self._execute_rules(mr_manager, self.POST_MERGE_RULES)
@@ -470,8 +481,10 @@ class Bot(threading.Thread):
 
         autorun_stage = self.config.pipeline.autorun_stage if self.config.pipeline else None
         if autorun_stage is not None and job.stage == autorun_stage:
-            job_pipeline = self._project_manager.get_pipeline(job.pipeline_location)
-            if job_pipeline.is_stage_completed(autorun_stage):
+            with step_span("autorun check"):
+                job_pipeline = self._project_manager.get_pipeline(job.pipeline_location)
+                stage_completed = job_pipeline.is_stage_completed(autorun_stage)
+            if stage_completed:
                 logger.info(f"MR {mr_manager!r} processing triggered by Job event {payload}.")
                 self._handle_mr_if_needed(
                     current_mr_state="opened", previous_mr_state="", mr_manager=mr_manager)

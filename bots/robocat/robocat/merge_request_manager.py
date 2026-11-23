@@ -35,6 +35,7 @@ from robocat.pipeline import (
     RunPipelineReason,
 )
 from robocat.project import MergeRequestDiffData
+from robocat.telemetry.opentelemetry_tracing import step_span, traced_step
 
 logger = logging.getLogger(__name__)
 
@@ -458,6 +459,7 @@ class MergeRequestManager:
             return self._gitlab.get_project(self._mr.project_id, lazy)
         return self._gitlab.get_project(project_id, lazy)
 
+    @traced_step("run pipeline")
     def _run_pipeline(self, reason, details=None) -> bool:
         logger.info(f"{self._mr}: Running pipeline ({reason})")
 
@@ -562,6 +564,7 @@ class MergeRequestManager:
     def unset_wait_state(self) -> None:
         self._mr.award_emoji.delete(Emoji.WAIT, own=True)
 
+    @traced_step("merge")
     def merge(self) -> bool:
         if self._mr.is_merged:
             logger.info(f"{self}: Already merged")
@@ -609,6 +612,7 @@ class MergeRequestManager:
         self.add_comment(robocat.comments.Message(comment, {
             **params, "bot_gitlab_username": self._current_user}))
 
+    @traced_step("rebase")
     def _rebase(self) -> None:
         """Ask GitLab to rebase the MR; explain a 403 refusal (e.g. a fork) instead of raising."""
         try:
@@ -720,9 +724,10 @@ class MergeRequestManager:
         commit_message = f"{self._mr.title}\n\n{self._mr.description}"
         mr_author = self._gitlab.get_git_user_info_by_username(self._mr.author.username)
         try:
-            repo.squash(
-                remote=project.namespace, url=project.ssh_url, branch=self._mr.source_branch,
-                message=commit_message, base_sha=latest_diff.base_commit_sha, author=mr_author)
+            with step_span("squash"):
+                repo.squash(
+                    remote=project.namespace, url=project.ssh_url, branch=self._mr.source_branch,
+                    message=commit_message, base_sha=latest_diff.base_commit_sha, author=mr_author)
         except git.BadName as exc:
             remote_url = f"{project.ssh_url}:{project.namespace}"
             logger.warning(
@@ -738,6 +743,7 @@ class MergeRequestManager:
                 id=Comment.CannotRestoreApprovals, params={"approvers": ", @".join(approved_by)})
             self.add_comment(message)
 
+    @traced_step("restore approvals")
     def _restore_approvals(self, approvers: set[str], first_try_delay_s: int = 5) -> bool:
         """This function restores approvals for the Merge Requests. The presupposition is that no
         user from the list passed via the `approvers` parameter has approved this Merge Request

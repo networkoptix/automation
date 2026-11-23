@@ -6,10 +6,12 @@ import robocat.comments
 from robocat.comments import Comment
 from robocat.merge_request_manager import MergeRequestManager
 from robocat.note import find_last_comment
+from robocat.telemetry.opentelemetry_tracing import traced_step
 
 logger = logging.getLogger(__name__)
 
 
+@traced_step("failed job comment")
 def add_failed_pipeline_comment_if_needed(mr_manager: MergeRequestManager, job_name: str):
     failed_job_comment = find_last_comment(
         notes=mr_manager.notes(),

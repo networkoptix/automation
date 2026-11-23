@@ -2,13 +2,13 @@
 
 import argparse
 import logging
-import os
 import queue
 import signal
 import sys
 import threading
 import traceback
 from typing import Any, Callable, Coroutine, cast
+from urllib.parse import urlparse
 
 import automation_tools.utils
 import graypy
@@ -23,7 +23,10 @@ from robocat.gitlab_events import (
     GitlabMrEventData,
     GitlabPipelineEventData,
     MrPreviousData,
+    gitlab_time,
 )
+from robocat.telemetry.opentelemetry_tracing import start_tracing
+from robocat.telemetry.prometheus_metrics import start_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +96,9 @@ async def merge_request_event(event, mr_object):
         # From GitLab Webhook events documentation: "The field object_attributes.oldrev is only
         # available when there are actual code changes".
         code_changed=is_code_changed)
-    mr_queue.put(GitlabEventData(event_type=GitlabEventType.merge_request, payload=payload))
+    mr_queue.put(GitlabEventData(
+        event_type=GitlabEventType.merge_request, payload=payload,
+        event_time=gitlab_time(mr_object.get("actioned_at"))))
 
 
 @add_event_hook("Pipeline", "merge_request")
@@ -107,7 +112,9 @@ async def pipeline_event(event, mr_object):
         mr_id=mr_id, mr_state=mr_state,
         raw_pipeline_status=raw_pipeline_status,
         pipeline_id=pipeline_id)
-    mr_queue.put(GitlabEventData(event_type=GitlabEventType.pipeline, payload=payload))
+    mr_queue.put(GitlabEventData(
+        event_type=GitlabEventType.pipeline, payload=payload,
+        event_time=gitlab_time(event.data["object_attributes"].get("finished_at"))))
 
 
 @add_event_hook("Note", "merge_request")
@@ -118,7 +125,9 @@ async def note_event(event, mr_object):
     comment = event.data["object_attributes"]["note"]
     payload = GitlabCommentEventData(mr_id=mr_id, mr_state=mr_state, added_comment=comment)
     # Add the event to the queue with the highest priority.
-    mr_queue.put(GitlabEventData(priority=0, event_type=GitlabEventType.comment, payload=payload))
+    mr_queue.put(GitlabEventData(
+        priority=0, event_type=GitlabEventType.comment, payload=payload,
+        event_time=gitlab_time(event.data["object_attributes"].get("created_at"))))
 
 
 @add_event_hook("Job")
@@ -145,19 +154,31 @@ async def job_event(event):
         stage=event.data["build_stage"],
         allow_failure=event.data["build_allow_failure"],
         failure_reason=event.data.get("build_failure_reason"))
-    mr_queue.put(GitlabEventData(event_type=GitlabEventType.job, payload=payload))
+    mr_queue.put(GitlabEventData(
+        event_type=GitlabEventType.job, payload=payload,
+        event_time=gitlab_time(event.data.get("build_finished_at"))))
     logger.info(
         f'Queuing Job event: status={build_status!r}, name={build_name!r}, '
         f'pipeline_id={pipeline_id}, queue_size={mr_queue.qsize()}')
 
 
+def service_name(repo_url: str) -> str:
+    """The name of this Robocat in Graylog and in its traces: "Workflow Robocat (dev/nx)"."""
+    path = urlparse(repo_url).path.lstrip("/") if "://" in repo_url else repo_url.split(":")[-1]
+    return f"Workflow Robocat ({path.removesuffix('.git')})"
+
+
 class ServiceNameFilter(logging.Filter):
-    @staticmethod
-    def filter(record: logging.LogRecord):
-        service_name = "Workflow Robocat"
-        if repo_name := os.getenv("BOT_GIT_REPO"):
-            service_name += f" ({repo_name})"
-        record.service_name = service_name
+    """Give each log record the name of this Robocat for Graylog."""
+
+    def __init__(self, name: str):
+        """Keep the name for the records."""
+        super().__init__()
+        self.service_name = name
+
+    def filter(self, record: logging.LogRecord):
+        """Put the name on the record."""
+        record.service_name = self.service_name
         return True
 
 
@@ -213,12 +234,15 @@ def main():
         required=False)
     parser.add_argument('--graylog', help="Hostname of Graylog service")
     arguments = parser.parse_args()
+    if not (repo_url := arguments.config.get("repo", {}).get("url")):
+        parser.error("The config has no repo.url.")
+    name = service_name(repo_url)
 
     log_handler = None
     if arguments.graylog:
         host, port = arguments.graylog.split(":")
         log_handler = graypy.GELFTCPHandler(host, port, level_names=True)
-        log_handler.addFilter(ServiceNameFilter())
+        log_handler.addFilter(ServiceNameFilter(name))
         log_handler.addFilter(DiscardHealthCheckMessage())
         log_handler.addFilter(DiscardAiohttpAccessMessage())
     else:
@@ -235,6 +259,8 @@ def main():
             config=arguments.config,
             project_id=arguments.project_id,
             mr_queue=mr_queue)
+        provider = start_tracing(name)
+        start_metrics(provider)
         executor_thread.start()
         robocat.run()
     elif arguments.mode == "poll":
@@ -242,6 +268,7 @@ def main():
             config=arguments.config,
             project_id=arguments.project_id,
             mr_queue=mr_queue)
+        start_tracing(name)
         executor.run_poller()
     elif arguments.mode == "run_once":
         if not arguments.mr_id:
@@ -251,6 +278,7 @@ def main():
             config=arguments.config,
             project_id=arguments.project_id,
             mr_queue=mr_queue)
+        start_tracing(name)
         executor.run_poller(arguments.mr_id)
 
 
