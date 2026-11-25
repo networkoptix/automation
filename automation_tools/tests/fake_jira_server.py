@@ -97,6 +97,7 @@ class FakeJiraServer(BaseAdapter):
         self.transitions_made: list[Transition] = []
         self.comments: list[tuple[str, str]] = []  # The Issue key and text of each new comment.
         self.failure: Exception | None = None  # Not None: every request raises it (no network).
+        self.rate_limited_requests = 0  # The next so many requests get 429 "Too Many Requests".
 
     def status(self, key: str) -> str:
         """The status of an Issue now."""
@@ -113,6 +114,9 @@ class FakeJiraServer(BaseAdapter):
         self.requests.append((method, path))
         if self.failure is not None:
             raise self.failure
+        if self.rate_limited_requests > 0:
+            self.rate_limited_requests -= 1
+            return jira_answer(request, 429, {"errorMessages": ["Rate limit exceeded."]})
         if (method, path) == ("GET", "/rest/api/2/myself"):
             return jira_answer(request, 200, self.myself)
         if method == "GET" and (versions := re.fullmatch(r"/rest/api/2/project/(\w+)/versions",
