@@ -247,9 +247,10 @@ def main():
         log_handler.addFilter(DiscardAiohttpAccessMessage())
     else:
         log_handler = logging.StreamHandler()
+    log_handler.setLevel(arguments.log_level)
 
     logging.basicConfig(
-        level=arguments.log_level,
+        level=logging.DEBUG,  # FlightRecorder needs DEBUG lines; Graylog still uses --log-level.
         handlers=[log_handler],
         format='%(asctime)s %(levelname)s %(name)s\t%(message)s')
 

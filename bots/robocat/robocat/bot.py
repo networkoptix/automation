@@ -51,6 +51,12 @@ from robocat.telemetry.opentelemetry_tracing import (
     traced_step,
     tracer,
 )
+from robocat.telemetry.profiling import (
+    event_flight_recorder,
+    event_memory,
+    event_watchdog,
+    slow_event_profile,
+)
 
 # Per-repo config and the Jira workflow names of each Jira Project live in the proprietary
 # section (bots/robocat/robocat_config) and are baked into the deployment image. Open-source
@@ -354,8 +360,10 @@ class Bot(threading.Thread):
                       QUEUE_WAIT_S: start_time - event_data.receive_time}
         if event_data.event_time is not None:
             attributes[DELIVERY_DELAY_S] = event_data.receive_time - event_data.event_time
-        with tracer().start_as_current_span(
-                f"{EVENT_SPAN}{event_data.event_type.name}", attributes=attributes):
+        with (tracer().start_as_current_span(
+                f"{EVENT_SPAN}{event_data.event_type.name}", attributes=attributes),
+              event_watchdog(event_data.label()), slow_event_profile(event_data.label()),
+              event_memory(event_data.label()), event_flight_recorder(event_data.label())):
             try:
                 _log_processing_start()
                 if mr_manager := self._create_mr_manager_by_event_data(event_data):

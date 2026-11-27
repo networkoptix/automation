@@ -3,6 +3,7 @@
 import http
 import json
 import queue
+import time
 import urllib.parse
 from typing import Any, cast
 
@@ -59,16 +60,20 @@ def gitlab_answer(request: requests.PreparedRequest, status: int, body: Any) -> 
 class GitLabServer(BaseAdapter):
     """A fake GitLab server under a real requests session: python-gitlab and Robocat stay real."""
 
-    def __init__(self, answers: dict[tuple[str, str], Any], failure: tuple[type, str]):
-        """Answer these requests; every other request fails as requests fails (slow or broken)."""
+    def __init__(self, answers: dict[tuple[str, str], Any], failure: tuple[type, str],
+                 delay_s: float = 0):
+        """Answer these requests after delay_s; every other request fails as requests fails
+        (slow or broken)."""
         super().__init__()
         self.answers = answers
         self.failure = failure
+        self.delay_s = delay_s
         self.calls: list[tuple[str, str]] = []
         self.notes: list[str] = []
 
     def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
         """Answer one request like GitLab, or fail it."""
+        time.sleep(self.delay_s)
         method = str(request.method)
         path = urllib.parse.urlsplit(str(request.url)).path.removeprefix("/api/v4")
         self.calls.append((method, path))
