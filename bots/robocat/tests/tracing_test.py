@@ -158,6 +158,36 @@ class TestEventSummary:
                 in zip(metric_values(numbers), before, strict=True)] == [
             30.0, 4.2, 25.0, 20.0, 1.0, 1.0, 2.0, 1.0, 0.0, 1.0, 1.3]
 
+    def test_a_get_of_a_url_the_event_already_read_counts_as_repeated(self):
+        """Two more GETs of a URL that the event read count twice; the retry after a failed GET,
+        another page and the same GET in the next event do not count; the event's end forgets
+        its URLs."""
+        provider = TracerProvider()
+        span_metrics = metrics.SpanMetrics()
+        provider.add_span_processor(span_metrics)
+        tracer = provider.get_tracer("test")
+        repeated = [("robocat_repeated_calls_total",
+                     {"system": "GitLab", "endpoint": "/projects/:id/pipelines/:id/jobs"})]
+        [before] = metric_values(repeated)
+        page_1 = f"{GITLAB_URL}/api/v4/projects/1/pipelines/7/jobs?page=1"
+        page_2 = f"{GITLAB_URL}/api/v4/projects/1/pipelines/7/jobs?page=2"
+        event = tracer.start_span("event pipeline", start_time=0)
+        for start_s, (url, status) in enumerate([(page_1, 500), (page_1, 200), (page_2, 200),
+                                                 (page_1, 200), (page_1, 200)]):
+            ended(tracer, "GET", event, start_s, start_s + 1,
+                  **{"http.method": "GET", "http.url": url, "http.status_code": status})
+        event.end(end_time=5 * SECOND)
+
+        assert metric_values(repeated) == [before + 2]
+        assert span_metrics.read_urls == {}
+
+        next_event = tracer.start_span("event pipeline", start_time=6 * SECOND)
+        ended(tracer, "GET", next_event, 6, 7,
+              **{"http.method": "GET", "http.url": page_1, "http.status_code": 200})
+        next_event.end(end_time=7 * SECOND)
+
+        assert metric_values(repeated) == [before + 2]
+
     @pytest.mark.parametrize(("path", "endpoint"), [
         ("/api/v4/projects/1/repository/commits/vms_6.1_patch",
          "/projects/:id/repository/commits/:name"),

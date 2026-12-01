@@ -261,7 +261,7 @@ def main():
             project_id=arguments.project_id,
             mr_queue=mr_queue)
         provider = start_tracing(name)
-        start_metrics(provider)
+        start_metrics(provider, mr_queue)
         executor_thread.start()
         robocat.run()
     elif arguments.mode == "poll":

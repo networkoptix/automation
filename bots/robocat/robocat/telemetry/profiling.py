@@ -14,15 +14,18 @@ import sysconfig
 import tempfile
 import threading
 import time
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Literal
 
+import automation_tools
 from opentelemetry import trace
 from opentelemetry.sdk.trace import ReadableSpan
 from pyinstrument import Profiler
+from pyinstrument.frame import Frame
 from pyinstrument.renderers import ConsoleRenderer
+from robocat.telemetry.prometheus_metrics import FUNCTION_SECONDS, LONG_EVENT, PEAK_MEMORY_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +41,11 @@ PY_SPY: str = os.path.join(sysconfig.get_path("scripts"), "py-spy")
 PY_SPY_TIMEOUT_S: float = 30.0
 PR_SET_PTRACER: int = 0x59616D61
 PR_SET_PTRACER_ANY: int = ctypes.c_ulong(-1).value
+TELEMETRY_DIRECTORY: str = os.path.dirname(__file__) + os.sep
+CODE_DIRECTORIES: tuple[str, ...] = (os.path.dirname(os.path.dirname(__file__)) + os.sep,
+                                     os.path.dirname(automation_tools.__file__) + os.sep)
+SLEEP_FUNCTION: str = "time.sleep"
+OTHER_FUNCTION: str = "other"
 
 
 def thread_stacks() -> str:
@@ -71,15 +79,47 @@ def native_stacks() -> str:
     return result.stdout
 
 
+def function_name(frame: Frame) -> str | None:
+    """The metric name of a Robocat function or of time.sleep; None for library or telemetry
+    code."""
+    file_path = frame.file_path or ""
+    if frame.function == "sleep" and file_path == "<built-in>":
+        return SLEEP_FUNCTION
+    if not file_path.startswith(CODE_DIRECTORIES) or file_path.startswith(TELEMETRY_DIRECTORY):
+        return None
+    return f"{frame.class_name}.{frame.function}" if frame.class_name else frame.function
+
+
+def function_seconds(root: Frame | None) -> dict[str, float]:
+    """The time of each Robocat function in a call tree; library time counts for the Robocat
+    function that called it."""
+    seconds: dict[str, float] = defaultdict(float)
+    frames = [(root, OTHER_FUNCTION)] if root is not None else []
+    while frames:
+        frame, caller = frames.pop()
+        if frame.is_synthetic:
+            continue
+        owner = function_name(frame) or caller
+        seconds[owner] += frame.total_self_time
+        frames.extend((child, owner) for child in frame.children)
+    return seconds
+
+
 @contextmanager
 def slow_event_profile(label: str) -> Generator[None, None, None]:
-    """Profile the event in this thread; log its call tree when it took SLOW_EVENT_S or longer."""
+    """Profile the event in this thread: count the time of each Robocat function; log the call
+    tree when the event took SLOW_EVENT_S or longer."""
     profiler = Profiler(interval=PROFILE_INTERVAL_S, async_mode="disabled")
     profiler.start()
     try:
         yield
     finally:
         session = profiler.stop()
+        try:
+            for function, function_s in function_seconds(session.root_frame()).items():
+                FUNCTION_SECONDS.labels(function).inc(function_s)
+        except Exception as error:
+            logger.warning(f"{label}: no function times: {error!r}")
         if session.duration >= SLOW_EVENT_S:
             tree = ConsoleRenderer(short_mode=True).render(session)
             logger.info(f"{label}: the event took {session.duration:.1f} s; its profile:\n{tree}")
@@ -102,6 +142,8 @@ def event_memory(label: str) -> Generator[None, None, None]:
     finally:
         robocat_after_mib = highest_rss_mib(resource.RUSAGE_SELF)
         git_after_mib = highest_rss_mib(resource.RUSAGE_CHILDREN)
+        PEAK_MEMORY_BYTES.labels("robocat").set(robocat_after_mib * BYTES_PER_MIB)
+        PEAK_MEMORY_BYTES.labels("git").set(git_after_mib * BYTES_PER_MIB)
         if max(robocat_after_mib - robocat_before_mib,
                git_after_mib - git_before_mib) >= MUCH_MEMORY_MIB:
             logger.info(
@@ -112,8 +154,8 @@ def event_memory(label: str) -> Generator[None, None, None]:
 
 @contextmanager
 def event_watchdog(label: str) -> Generator[None, None, None]:
-    """Log the stacks of all threads when the event runs longer than WATCHDOG_S, and again after
-    each further WATCHDOG_S, with the event's trace id."""
+    """Show the event to Prometheus while it runs; log the stacks of all threads when it runs
+    longer than WATCHDOG_S, and again after each further WATCHDOG_S, with the event's trace id."""
     thread_id = threading.get_ident()
     context = trace.get_current_span().get_span_context()
     done = threading.Event()
@@ -133,9 +175,11 @@ def event_watchdog(label: str) -> Generator[None, None, None]:
 
     watcher = threading.Thread(target=watch, name="event watchdog", daemon=True)
     watcher.start()
+    LONG_EVENT.event = (label, time.monotonic())
     try:
         yield
     finally:
+        LONG_EVENT.event = None
         done.set()
         watcher.join()
 

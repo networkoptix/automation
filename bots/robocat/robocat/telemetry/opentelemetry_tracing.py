@@ -152,12 +152,18 @@ def path_of(url: str) -> str:
     return "/".join(masked) or "/"
 
 
+def url_of(span: ReadableSpan) -> str:
+    """The full URL of an HTTP call span; empty for any other span."""
+    attributes = span.attributes or {}
+    return str(attributes.get("url.full") or attributes.get("http.url") or "")
+
+
 def call_of(span: ReadableSpan) -> Call | None:
     """The GitLab, Jira or git call of a span; None for any other span."""
     attributes = span.attributes or {}
     method = attributes.get("http.request.method") or attributes.get("http.method")
     if method:
-        url = str(attributes.get("url.full") or attributes.get("http.url") or "")
+        url = url_of(span)
         status = attributes.get("http.response.status_code") or attributes.get("http.status_code")
         failed = isinstance(status, int) and status >= FIRST_FAILED_STATUS
         return Call(system_of(urlsplit(url).hostname or ""), str(method), path_of(url),
