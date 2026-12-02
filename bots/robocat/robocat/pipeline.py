@@ -1,11 +1,13 @@
 ## Copyright 2018-present Network Optix, Inc. Licensed under MPL 2.0: www.mozilla.org/MPL/2.0/
 
+import contextvars
 import enum
 import logging
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from functools import cache, singledispatchmethod
+from functools import singledispatchmethod
 from typing import cast
 
 from gitlab import GitlabError, GitlabJobPlayError
@@ -17,6 +19,7 @@ if "pytest" in sys.modules:
 IGNORED_JOB_SUFFIX = 'no-bot-start'
 SCRIPT_FAILURE = "script_failure"
 SCRIPT_START = re.compile(rb"section_start:\d+:step_script")
+PARALLEL_JOB_STARTS = 8  # Fewer than the 10 connections that requests keeps for one host.
 
 logger = logging.getLogger(__name__)
 
@@ -212,26 +215,34 @@ class Pipeline:
         return self._gitlab_pipeline.status == "manual"
 
     def play(self):
+        """Start the manual jobs, several at a time, in the trace of the event."""
         if not self.is_playable():
             raise PlayPipelineError(
                 f"Wrong pipeline status: {self._gitlab_pipeline.status!r}. Only manual pipelines "
                 "could be played")
 
         logger.info(f"{self}: Playing...")
-        for job in (j for j in self.jobs() if j.is_playable()):
-            self.play_job(job)
+        manual_jobs = [Job(j) for j in self._get_all_jobs(scope="manual")]
+        playable_jobs = [job for job in manual_jobs if job.is_playable()]
+        logger.debug(f"{self}: Starting jobs {', '.join(repr(job.name) for job in playable_jobs)}")
+        with ThreadPoolExecutor(max_workers=PARALLEL_JOB_STARTS) as executor:
+            starts = [executor.submit(contextvars.copy_context().run, self.play_job, job)
+                      for job in playable_jobs]
+        for start in starts:
+            start.result()
 
     def stop(self):
         logger.info(f"{self}: Stopping...")
         self._gitlab_pipeline.cancel()
 
-    def _get_all_jobs(self):
+    def _get_all_jobs(self, **filters: str):
+        """Return all jobs of the pipeline, page by page; the filters go to GitLab."""
         result = []
         current_page = 1
 
         while True:
             jobs_on_current_page = list(
-                self._gitlab_pipeline.jobs.list(per_page=100, page=current_page))
+                self._gitlab_pipeline.jobs.list(per_page=100, page=current_page, **filters))
             if not jobs_on_current_page:
                 break
             result += jobs_on_current_page
@@ -262,13 +273,10 @@ class Pipeline:
         except GitlabJobPlayError:
             logger.info(f"{self}: Job {job.name!r} ({job.id}) can not be played at the moment")
 
-    # The cache belongs to the class rather than to the instance, so every object it has seen
-    # stays alive for the lifetime of the process. Suppressed rather than restructured here:
-    # changing the caching strategy is a behavioural change and needs its own change.
-    @cache  # noqa: B019
     def _get_project(self):
+        """Return the project without a GitLab call: starting a job needs only its id."""
         project_id = self._gitlab_pipeline.project_id
-        return self._gitlab_pipeline.manager.gitlab.projects.get(project_id)
+        return self._gitlab_pipeline.manager.gitlab.projects.get(project_id, lazy=True)
 
     def is_stage_completed(self, stage_name: str) -> bool:
         return all(j.status in [JobStatus.failed, JobStatus.succeeded]

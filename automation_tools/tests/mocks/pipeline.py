@@ -41,12 +41,15 @@ class JobsManagerMock:
     jobs_list: list = field(default_factory=list)
     pipeline_filter: "PipelineMock" = None
 
-    def list(self, per_page: int = 20, page: int = 1):  # pylint: disable=unused-argument
+    def list(  # pylint: disable=unused-argument
+            self, per_page: int = 20, page: int = 1, scope: str | None = None):
+        """Return the jobs of the pipeline; with a scope, only the jobs of that status."""
         if page > 1:
             return []
-        if self.pipeline_filter is None:
-            return self.jobs_list
-        return [j for j in self.jobs_list if j.pipeline_ref == self.pipeline_filter]
+        jobs = self.jobs_list
+        if self.pipeline_filter is not None:
+            jobs = [j for j in jobs if j.pipeline_ref == self.pipeline_filter]
+        return [j for j in jobs if scope in (None, j.status)]
 
     def get(self, j_id, **_):
         jobs_list = self.list()
