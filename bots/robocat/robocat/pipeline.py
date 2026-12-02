@@ -161,6 +161,7 @@ class Pipeline:
 
     def __init__(self, pipeline):
         self._gitlab_pipeline = pipeline
+        self._jobs: list[Job] | None = None
 
     @property
     def id(self) -> str:
@@ -209,7 +210,10 @@ class Pipeline:
         return PipelineStatus.failed
 
     def jobs(self) -> list[Job]:
-        return [Job(j) for j in self._get_all_jobs()]
+        """Return the jobs; read them from GitLab only once, until a job is played."""
+        if self._jobs is None:
+            self._jobs = [Job(j) for j in self._get_all_jobs()]
+        return self._jobs
 
     def is_playable(self) -> bool:
         return self._gitlab_pipeline.status == "manual"
@@ -243,9 +247,9 @@ class Pipeline:
         while True:
             jobs_on_current_page = list(
                 self._gitlab_pipeline.jobs.list(per_page=100, page=current_page, **filters))
-            if not jobs_on_current_page:
-                break
             result += jobs_on_current_page
+            if len(jobs_on_current_page) < 100:
+                break
             current_page += 1
 
         return result
@@ -266,12 +270,14 @@ class Pipeline:
         return ScriptStart.started if SCRIPT_START.search(log) else ScriptStart.not_started
 
     def play_job(self, job: Job):
+        """Start the job; the next jobs() call reads the changed job list from GitLab."""
         project = self._get_project()
         try:
             logger.debug(f"{self}: Starting job {job.name!r} ({job.id})")
             project.jobs.get(job.id, lazy=True).play()
         except GitlabJobPlayError:
             logger.info(f"{self}: Job {job.name!r} ({job.id}) can not be played at the moment")
+        self._jobs = None
 
     def _get_project(self):
         """Return the project without a GitLab call: starting a job needs only its id."""

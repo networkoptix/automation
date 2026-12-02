@@ -109,6 +109,8 @@ class CheckJobsServer(FakeGitLabServer):
             response.headers["Content-Type"] = "text/plain"
             return response
         if (request.method, path) == ("GET", f"{PIPELINE_PATH}/jobs"):
+            self.calls.append((request.method, path))
+            self.requests.append(request)
             first_page = urllib.parse.parse_qs(url.query).get("page") == ["1"]
             return mock_gitlab_response(request, 200, self.jobs if first_page else [])
         return super().send(request, stream, timeout, verify, cert, proxies)

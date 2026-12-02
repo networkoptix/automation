@@ -11,8 +11,20 @@ from automation_tools.tests.gitlab_constants import DEFAULT_COMMIT
 from robocat.pipeline import JobStatus, Pipeline, PipelineStatus
 
 from tests.fixtures import mr_manager, mr_state, project
-from tests.merge_request_test import GITLAB_URL, FakeGitLabServer, mock_gitlab_response
-from tests.runner_failure_test import PIPELINE, PIPELINE_PATH, PROJECT_PATH
+from tests.merge_request_test import (
+    GITLAB_URL,
+    FakeGitLabServer,
+    merge_request_manager,
+    mock_gitlab_response,
+)
+from tests.runner_failure_test import (
+    MERGE_REQUEST,
+    NEW_OPEN_SOURCE_FILES_CHECK,
+    PIPELINE,
+    PIPELINE_PATH,
+    PROJECT_PATH,
+    CheckJobsServer,
+)
 from tests.tracing_test import summary_lines, traced_robocat
 
 MANUAL_PIPELINE_JOBS = [{  # Invented jobs of a manual pipeline, as GitLab lists them.
@@ -58,6 +70,13 @@ class ManualPipelineServer(FakeGitLabServer):
             self.all_jobs_start.wait()
             return mock_gitlab_response(request, 200, {"id": job_id, "status": "pending"})
         return super().send(request, stream, timeout, verify, cert, proxies)
+
+
+def job_list_reads(server: FakeGitLabServer) -> int:
+    """Return how often the job list was read: the requests for its first page."""
+    urls = [urllib.parse.urlsplit(str(request.url)) for request in server.requests]
+    return sum(1 for url in urls if url.path.endswith(f"{PIPELINE_PATH}/jobs")
+               and urllib.parse.parse_qs(url.query).get("page") == ["1"])
 
 
 class TestTranslateStatus:
@@ -124,5 +143,27 @@ class TestPipeline:
             pipeline.play()
 
         assert sorted(server.started_job_ids) == STARTED_JOB_IDS
-        assert server.job_list_scopes == [["manual"], ["manual"]]  # The job page, the empty page.
-        assert "; calls: GitLab 5 (" in summary_lines(caplog)[0]
+        assert server.job_list_scopes == [["manual"]]
+        assert "; calls: GitLab 4 (" in summary_lines(caplog)[0]
+
+
+class TestJobList:
+    """The check rules look up several jobs of the same pipeline by name."""
+
+    def test_job_list_is_read_once_until_a_job_is_played(self):
+        """One job list read serves all lookups; a played job makes Robocat read it again."""
+        server = CheckJobsServer("script_failure")
+        job = server.jobs[0]
+        server.answers[("POST", f"{PROJECT_PATH}/jobs/{job['id']}/play")] = (200, job)
+        pipeline = merge_request_manager(server, MERGE_REQUEST).last_pipeline()
+        assert pipeline is not None
+
+        assert pipeline.get_job_by_name(NEW_OPEN_SOURCE_FILES_CHECK) is not None
+        played_job = pipeline.get_job_by_name(job["name"])
+        assert played_job is not None
+        assert job_list_reads(server) == 1
+
+        pipeline.play_job(played_job)
+        job["status"] = "pending"
+        assert pipeline.jobs()[0].status == JobStatus.other
+        assert job_list_reads(server) == 2
