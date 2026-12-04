@@ -34,7 +34,7 @@ from robocat.bot import (
     GitlabMrEventData,
     GitlabPipelineEventData,
 )
-from robocat.comments import Emoji
+from robocat.comments import Comment, Emoji
 from robocat.config import Config
 
 from tests.fixtures import (
@@ -59,6 +59,23 @@ from tests.fixtures import (
 
 _CONFIG_TEMPLATE = (
     Path(__file__).parents[4].resolve() / "bots/robocat/config_template.yaml")
+
+
+_TWO_COMMITS_NEED_REBASE = [  # Two commits, squashing is required, the MR needs a rebase.
+    ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "In progress"}], {
+        "blocking_discussions_resolved": True,
+        "needed_approvers_number": 0,
+        "commits_list": [{
+            "sha": DEFAULT_COMMIT["sha"],
+            "message": "msg",
+            "files": {},
+        }, GOOD_README_COMMIT_NEW_FILE],
+        "approvers_list": [OPEN_SOURCE_APPROVER_COMMON],
+        "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
+        "mock_base_commit_sha": "0123457789AB",
+        "detailed_merge_status": "need_rebase",
+    }),
+]
 
 
 class TestBotInit:
@@ -278,22 +295,7 @@ class TestBot:
             expected_transition = "moved to QA"
         assert issue.fields.comment.comments[1].body.startswith(f"Issue {expected_transition}")
 
-    @pytest.mark.parametrize(("jira_issues", "mr_state"), [
-        # Two commits, squashing is required.
-        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "In progress"}], {
-            "blocking_discussions_resolved": True,
-            "needed_approvers_number": 0,
-            "commits_list": [{
-                "sha": DEFAULT_COMMIT["sha"],
-                "message": "msg",
-                "files": {},
-            }, GOOD_README_COMMIT_NEW_FILE],
-            "approvers_list": [OPEN_SOURCE_APPROVER_COMMON],
-            "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
-            "mock_base_commit_sha": "0123457789AB",
-            "detailed_merge_status": "need_rebase",
-        }),
-    ])
+    @pytest.mark.parametrize(("jira_issues", "mr_state"), _TWO_COMMITS_NEED_REBASE)
     def test_rebase_with_local_squash(self, bot, mr, mr_manager, project, repo_accessor):
         """Robocat squashes an MR that needs a rebase: the rebase runs a new pipeline anyway."""
         repo_accessor.repo.mock_reset_commands_log()
@@ -342,6 +344,24 @@ class TestBot:
         assert not any(
             e for e in emojis if e.name == Emoji.UNFINISHED_POST_MERGING), (
             "The Unfinished Processing flag should not be set.")
+
+    @pytest.mark.parametrize(("jira_issues", "mr_state"), _TWO_COMMITS_NEED_REBASE)
+    def test_rebase_without_local_squash_for_inactive_author(
+            self, bot, mr, mr_manager, project, repo_accessor):
+        """Robocat cannot squash in the name of an author who is not an active GitLab user: it
+        explains this and rebases without the local squash."""
+        username = USERS[0]["username"]
+        author = next(user for user in project.users.users if user.username == username)
+        author.state = "blocked"
+        repo_accessor.repo.mock_reset_commands_log()
+
+        bot.handle(mr_manager)
+
+        assert mr.mock_rebased
+        assert not repo_accessor.repo.mock_read_commands_log()
+        title = Comment.CannotSquashForInactiveAuthor.value.title
+        assert [comment for comment in mr.mock_comments()
+                if title in comment and f"@{username}" in comment]
 
     @pytest.mark.parametrize(("jira_issues", "mr_state"), [
         # Two commits, squashing is required, the MR does not need a rebase.

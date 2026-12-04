@@ -618,6 +618,16 @@ Failed to squash commits locally by git. See bot logs for details.
 Failed to restore approvals of some of the following users: {approvers}. Please, re-approve
 manually.
 """)
+    CannotSquashForInactiveAuthor = CommentTemplate(
+        title="Cannot squash in the author's name",
+        emoji=Emoji.LOCAL_SQUASH_PROBLEMS,
+        text="""
+Cannot squash MR. Open a new Merge Request from this branch as an active user.
+
+The author of this Merge Request, @{username}, is not an active GitLab user, so the
+squash commit cannot be made in their name. Robocat does not squash the commits itself:
+GitLab squashes them when it merges the Merge Request.
+""")
     FollowUpInitialMessage = CommentTemplate(
         title="Follow-up merge request",
         emoji=Emoji.FOLLOWUP_MERGE_REQUEST,

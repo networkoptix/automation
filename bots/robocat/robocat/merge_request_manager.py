@@ -722,7 +722,14 @@ class MergeRequestManager:
         project = self._get_project(self._mr.source_branch_project_id, lazy=False)
         latest_diff = self._mr.latest_diff()
         commit_message = f"{self._mr.title}\n\n{self._mr.description}"
-        mr_author = self._gitlab.get_git_user_info_by_username(self._mr.author.username)
+        try:
+            mr_author = self._gitlab.get_git_user_info_by_username(self._mr.author.username)
+        except RuntimeError as exc:
+            logger.warning(f"{self}: Cannot squash commits locally: {exc}")
+            self.add_comment(robocat.comments.Message(
+                id=Comment.CannotSquashForInactiveAuthor,
+                params={"username": self._mr.author.username}))
+            return
         try:
             with step_span("squash"):
                 repo.squash(
