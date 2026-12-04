@@ -31,6 +31,10 @@ class JobMock:
         self.status = "running"
         self.pipeline["status"] = self.pipeline_ref.status = "running"
 
+    def trace(self) -> bytes:
+        """The job log: the job's script has started."""
+        return b"section_start:1700000000:step_script\r\x1b[0K\n"
+
 
 @dataclass
 class JobsManagerMock:

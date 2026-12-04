@@ -6,8 +6,9 @@ import re
 import sys
 from dataclasses import dataclass
 from functools import cache, singledispatchmethod
+from typing import cast
 
-from gitlab import GitlabJobPlayError
+from gitlab import GitlabError, GitlabJobPlayError
 from gitlab.v4.objects import ProjectPipelineJob
 
 if "pytest" in sys.modules:
@@ -15,6 +16,7 @@ if "pytest" in sys.modules:
 
 IGNORED_JOB_SUFFIX = 'no-bot-start'
 SCRIPT_FAILURE = "script_failure"
+SCRIPT_START = re.compile(rb"section_start:\d+:step_script")
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,13 @@ class JobStatus(enum.Enum):
     failed = enum.auto()
     manual = enum.auto()
     other = enum.auto()
+
+
+class ScriptStart(enum.Enum):
+    """What the log of a job shows about the start of its script."""
+    started = enum.auto()
+    not_started = enum.auto()
+    unknown = enum.auto()
 
 
 class Job:
@@ -232,6 +241,18 @@ class Pipeline:
 
     def get_job_by_name(self, name: str) -> Job | None:
         return next(iter(j for j in self.jobs() if j.name == name), None)
+
+    def job_script_start(self, job: Job) -> ScriptStart:
+        """Return whether the job's log shows that its script started; unknown if the log cannot
+        be read."""
+        project = self._gitlab_pipeline.manager.gitlab.projects.get(
+            self._gitlab_pipeline.project_id, lazy=True)
+        try:
+            log = cast(bytes, project.jobs.get(job.id, lazy=True).trace())
+        except GitlabError as error:
+            logger.warning(f"{self}: Cannot read the log of job {job.name!r} ({job.id}): {error}")
+            return ScriptStart.unknown
+        return ScriptStart.started if SCRIPT_START.search(log) else ScriptStart.not_started
 
     def play_job(self, job: Job):
         project = self._get_project()

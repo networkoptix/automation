@@ -33,6 +33,7 @@ from robocat.pipeline import (
     PipelineLocation,
     PipelineStatus,
     RunPipelineReason,
+    ScriptStart,
 )
 from robocat.project import MergeRequestDiffData
 from robocat.telemetry.opentelemetry_tracing import step_span, traced_step
@@ -794,6 +795,12 @@ class MergeRequestManager:
             if job := pipeline.get_job_by_name(job_name):
                 if job.failed_without_result:
                     return JobStatus.other  # No check result: wait for the job to run again.
+                if job.status == JobStatus.failed:
+                    match pipeline.job_script_start(job):
+                        case ScriptStart.not_started:
+                            return JobStatus.other
+                        case ScriptStart.started | ScriptStart.unknown:
+                            return JobStatus.failed
                 return job.status
         return None
 

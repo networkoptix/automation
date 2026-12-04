@@ -11,7 +11,7 @@ import requests
 from automation_tools.jira import JiraAccessor
 from automation_tools.tests.gitlab_constants import BOT_USERNAME
 from robocat.gitlab_events import GitlabJobEventData
-from robocat.pipeline import Job
+from robocat.pipeline import Job, JobStatus
 from robocat.project_manager import ProjectManager
 from robocat.rule.job_status_check_rule import JobStatusCheckRule
 
@@ -51,6 +51,16 @@ PIPELINE = {  # The MR pipeline, as GitLab lists it (nx!41534 pipeline 505671).
     "created_at": "2026-11-09T13:48:35.139+03:00",
 }
 UNPLAYABLE_JOB = (400, {"message": "400 Bad request - Unplayable Job"})  # GitLab: a failed job.
+GIT_FETCH_FAILED_LOG = (
+    b"section_start:1700000000:get_sources\r\x1b[0K\n"
+    b"error: RPC failed; curl 92 HTTP/2 stream 5 was not closed cleanly: INTERNAL_ERROR (err 2)\n"
+    b"section_end:1700000010:get_sources\r\x1b[0K\n"
+    b"ERROR: Job failed: command terminated with exit code 128\n")
+CHECK_FAILED_LOG = (
+    b"section_start:1700000000:get_sources\r\x1b[0K\n"
+    b"section_end:1700000010:get_sources\r\x1b[0K\n"
+    b"section_start:1700000010:step_script\r\x1b[0K\n"
+    b"ERROR: Job failed: command terminated with exit code 1\n")
 
 
 def check_jobs(failure_reason: str) -> list[dict[str, Any]]:
@@ -72,9 +82,11 @@ def check_jobs(failure_reason: str) -> list[dict[str, Any]]:
 class CheckJobsServer(FakeGitLabServer):
     """The fake GitLab of the MR tests, with an MR pipeline whose check jobs failed."""
 
-    def __init__(self, failure_reason: str):
-        """GitLab with one MR whose last pipeline has check jobs that failed for this reason."""
+    def __init__(self, failure_reason: str, job_log: bytes | None = None):
+        """GitLab with one MR whose last pipeline has check jobs that failed for this reason, and
+        their log (None: GitLab has no log)."""
         self.jobs = check_jobs(failure_reason)
+        self.job_log = job_log
         super().__init__({
             ("GET", PROJECT_PATH): (200, network_error_test.PROJECT),
             ("GET", f"{MERGE_REQUEST_PATH}/pipelines"): (200, [PIPELINE]),
@@ -85,9 +97,17 @@ class CheckJobsServer(FakeGitLabServer):
         self.award_emoji = []  # No merge has started.
 
     def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
-        """Answer the job pages; the fake of the MR tests answers the rest."""
+        """Answer the job pages and the job logs; the fake of the MR tests answers the rest."""
         url = urllib.parse.urlsplit(str(request.url))
         path = url.path.removeprefix("/api/v4")
+        if request.method == "GET" and path.startswith(f"{PROJECT_PATH}/jobs/") and path.endswith(
+                "/trace"):
+            if self.job_log is None:
+                return mock_gitlab_response(request, 404, {"message": "404 Not found"})
+            response = mock_gitlab_response(request, 200, None)
+            response._content = self.job_log
+            response.headers["Content-Type"] = "text/plain"
+            return response
         if (request.method, path) == ("GET", f"{PIPELINE_PATH}/jobs"):
             first_page = urllib.parse.parse_qs(url.query).get("page") == ["1"]
             return mock_gitlab_response(request, 200, self.jobs if first_page else [])
@@ -129,11 +149,17 @@ def job_status_rule(bot_config, tmp_path) -> JobStatusCheckRule:
 
 
 class TestCheckJobBrokenByRunner:
-    """The runner breaks the check jobs (AUT-289, nx!41534): no check result, no keepers."""
+    """The runner breaks the check jobs before their script (AUT-289, nx!41534): no check
+    result, no keepers."""
 
-    def test_runner_failure_does_not_call_the_keepers(self, job_status_rule):
+    @pytest.mark.parametrize(("failure_reason", "job_log"), [
+        ("runner_system_failure", None),
+        ("script_failure", GIT_FETCH_FAILED_LOG),
+    ])
+    def test_failure_before_the_script_does_not_call_the_keepers(
+            self, job_status_rule, failure_reason, job_log):
         """Robocat waits for the job to run again: no comment, no keepers, no extra approval."""
-        server = CheckJobsServer("runner_system_failure")
+        server = CheckJobsServer(failure_reason, job_log)
 
         result = job_status_rule.execute(merge_request_manager(server, MERGE_REQUEST))
 
@@ -141,3 +167,13 @@ class TestCheckJobBrokenByRunner:
         assert posted_comments(server) == []
         assert ("PUT", MERGE_REQUEST_PATH) not in server.calls  # The keepers are not assigned.
         assert ("POST", f"{MERGE_REQUEST_PATH}/approvals") not in server.calls
+
+    @pytest.mark.parametrize("job_log", [CHECK_FAILED_LOG, None])
+    def test_failed_script_is_a_check_result(self, job_log):
+        """A failed job whose script started, or whose log GitLab does not have, is a result."""
+        server = CheckJobsServer("script_failure", job_log)
+
+        status = merge_request_manager(server, MERGE_REQUEST).last_pipeline_check_job_status(
+            NEW_OPEN_SOURCE_FILES_CHECK)
+
+        assert status == JobStatus.failed
