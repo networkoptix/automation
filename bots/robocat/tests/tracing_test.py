@@ -234,7 +234,8 @@ class TestRobocatTraces:
         assert lines[0].startswith("Event trace: merge request event, MR !5: ")
         assert "; rules: none; steps: find MR " in lines[0]
         assert f"; calls: GitLab {len(server.calls) - calls_before} (" in lines[0]
-        assert "slowest: GitLab GET /projects/:id/merge_requests/:id " in lines[0]
+        slowest = lines[0].partition("; slowest: ")[2]
+        assert "GitLab GET /projects/:id/merge_requests/:id " in slowest
 
     def test_a_failed_event_names_its_failed_call(self, traced_robocat, make_bot, caplog):
         """GitLab does not answer: the line names the failed call and the failed event."""
