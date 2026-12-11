@@ -6,6 +6,7 @@ from enum import Enum
 import automation_tools.utils
 from automation_tools.jira import JiraAccessor
 from automation_tools.jira_comments import JiraComment, JiraMessageId
+from automation_tools.jira_helpers import JiraError
 
 import robocat.comments
 import robocat.merge_request_actions.follow_up_actions
@@ -91,6 +92,8 @@ class FollowUpRule(BaseRule):
             return self.ExecutionResult.rule_execution_successful
 
         except Exception as error:
+            if isinstance(error, JiraError) and error.is_temporary:
+                raise
             stack_trace_repr, exception_info = automation_tools.utils.get_exception_info(error)
             logger.error(
                 f"{mr_manager}: Follow-up processing was crashed with exception {exception_info}: "

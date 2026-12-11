@@ -446,6 +446,16 @@ but Jira does not answer (HTTP {status_code}). Robocat tries again every {retry_
 {retry_minutes} minutes. After that, Robocat checks this Merge Request again at its next push or
 pipeline, or when you write `@{bot_gitlab_username} process`.
 """)
+    JiraNotAvailableAfterMerge = CommentTemplate(
+        title="Jira not updated after the merge",
+        emoji=Emoji.JIRA_NOT_AVAILABLE,
+        text="""
+Robocat merged this Merge Request, but Jira does not answer now (HTTP {status_code}). So Robocat
+cannot yet add the "merged" comment to {issue_keys}, move each Issue to QA or close it, and create
+the follow-up Merge Requests, where needed. Robocat tries again every {retry_s} s for
+{retry_minutes} minutes. If Jira still does not answer, write `@{bot_gitlab_username} process`
+when Jira works again.
+""")
     CannotApproveAsUser = CommentTemplate(
         title="Cannot approve",
         emoji=Emoji.CANNOT_APPROVE,

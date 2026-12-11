@@ -3,6 +3,7 @@
 import re
 
 import pytest
+from automation_tools.jira_helpers import JiraError
 from automation_tools.tests.fixtures import jira, repo_accessor, repo_versions
 from automation_tools.tests.gitlab_constants import (
     BOT_USERNAME,
@@ -20,6 +21,7 @@ from automation_tools.tests.gitlab_constants import (
 from automation_tools.tests.mocks.git_mocks import BranchMock, CommitMock
 from automation_tools.tests.mocks.merge_request import MergeRequestMock
 from automation_tools.tests.mocks.project import ProjectMock
+from jira.exceptions import JIRAError
 from robocat.app import Bot
 from robocat.award_emoji_manager import AwardEmojiManager
 from robocat.bot import GitlabCommentEventData, GitlabEventData, GitlabEventType
@@ -308,6 +310,41 @@ class TestFollowUpRule:
             assert any(
                 u for u in new_mr_approved_by if u["user"]["username"] == BOT_USERNAME), (
                 f"No {BOT_USERNAME} approval found in {new_mr_approved_by!r}")
+
+    @pytest.mark.parametrize(("jira_issues", "mr_state"), [
+        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master", "vms_5.1"]}], {
+            "state": "merged",
+            "title": f"{DEFAULT_JIRA_ISSUE_KEY}: Test mr",
+            "squash_commit_sha": DEFAULT_COMMIT["sha"],
+            "target_branch": "master",
+        }),
+    ])
+    def test_jira_outage_stops_the_follow_up_for_a_retry(
+            self, project, follow_up_rule, mr, mr_manager, jira, repo_accessor, monkeypatch):
+        """One Jira 503 after the follow-up MR is made: the rule raises it to retry (AUT-322)."""
+        project_remote = project.namespace["full_path"]
+        repo_accessor.create_branch(
+            target_remote=project_remote, new_branch="vms_5.1", source_branch="master")
+        for c in mr.commits_list:
+            repo_accessor.repo.add_mock_commit(c["sha"], c["message"])
+        repo_accessor.repo.remotes[project_remote].mock_attach_gitlab_project(project)
+        repo_accessor.repo.mock_add_gitlab_project(project)
+        add_comment = jira._jira.add_comment
+        failures = [JIRAError(status_code=503, text="Service Unavailable")]
+
+        def add_comment_after_one_failure(issue, text):
+            """Jira answers 503 once, then it adds the comment."""
+            if failures:
+                raise failures.pop()
+            return add_comment(issue, text)
+
+        monkeypatch.setattr(jira._jira, "add_comment", add_comment_after_one_failure)
+
+        with pytest.raises(JiraError) as error:
+            follow_up_rule.execute(mr_manager)
+
+        assert error.value.is_temporary
+        assert jira._jira.issue(DEFAULT_JIRA_ISSUE_KEY).fields.comment.comments == []
 
     @pytest.mark.parametrize(
         ("jira_issues", "mr_state", "expected_mr_count", "creation_failed_message_fragment"),

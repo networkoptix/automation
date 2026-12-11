@@ -182,6 +182,8 @@ class Bot(threading.Thread):
                     "pipeline first, or GitLab refuses the merge now. GitLab merge status: "
                     f"`{mr_manager.detailed_merge_status}`.")
             summary = "**All checks passed.** Robocat merged the MR."
+        else:
+            self._add_merged_comment_to_jira_issues_if_needed(mr_manager)
 
         self._execute_post_merge_rules(mr_manager)
         return checks, summary
@@ -253,13 +255,14 @@ class Bot(threading.Thread):
         mr_manager.update_unfinished_post_merging_flag(True)
 
         try:
-            if result := mr_manager.merge():
-                self._add_merged_comment_to_jira_issues_if_needed(mr_manager)
+            result = mr_manager.merge()
         except Exception as e:
             mr_manager.update_unfinished_post_merging_flag(False)
             # TODO: Add to Bot event queue an event for trying to process this MR again.
             raise e
 
+        if result:
+            self._add_merged_comment_to_jira_issues_if_needed(mr_manager)
         return result
 
     def _add_merged_comment_to_jira_issues_if_needed(self, mr_manager: MergeRequestManager):
@@ -288,6 +291,8 @@ class Bot(threading.Thread):
                         JiraCommentDataKey.MrBranch.name: str(branch_descriptor),
                     }))
             except JiraError as e:
+                if e.is_temporary:
+                    raise
                 logger.error(f'{mr_manager}: Failed to add "MR merged" comment to Jira Issue: {e}')
                 mr_manager.add_comment(
                     robocat.comments.Message(
@@ -303,6 +308,17 @@ class Bot(threading.Thread):
             self._execute_rules(mr_manager, self.POST_MERGE_RULES)
 
         mr_manager.update_unfinished_post_merging_flag(False)
+
+    def _execute_post_merge_actions(
+            self, mr_manager: MergeRequestManager) -> dict[str, RuleExecutionResultClass]:
+        """Add the missing "MR merged" Jira comments, then execute the rules after the merge."""
+        unfinished = mr_manager.is_post_merging_unfinished()
+        if unfinished:
+            self._add_merged_comment_to_jira_issues_if_needed(mr_manager)
+        results = self._execute_rules(mr_manager, self.POST_MERGE_RULES)
+        if unfinished:
+            mr_manager.update_unfinished_post_merging_flag(False)
+        return results
 
     def _enqueue_initial_open_mrs(self):
         try:
@@ -381,7 +397,7 @@ class Bot(threading.Thread):
                 self._retry_after_network_error(event_data, error)
             except JiraError as error:
                 record_failure(error)
-                if error.is_temporary and mr_manager and not mr_manager.data.is_merged:
+                if error.is_temporary and mr_manager:
                     self._retry_when_jira_answers(event_data, mr_manager, error)
                 else:
                     create_exception_comment(
@@ -414,10 +430,11 @@ class Bot(threading.Thread):
             error: JiraError):
         """Tell the user once that Jira is not available and check the MR again for a while."""
         merge_request_id = mr_manager.data.id
+        is_merged = mr_manager.data.is_merged
         if event_data.jira_retries >= self.JIRA_OUTAGE_RETRIES:
             logger.warning(
                 f"{event_data}: Jira is not available (HTTP {error.status_code}); no more "
-                "retries: the next event of the MR checks it again.")
+                "retries.")
             return
         if not event_data.jira_retries:
             if merge_request_id in self._merge_requests_waiting_for_jira:
@@ -425,10 +442,11 @@ class Bot(threading.Thread):
                     f"{event_data}: Jira is not available (HTTP {error.status_code}); the MR "
                     "already waits for its retry.")
                 return
+            comment = Comment.JiraNotAvailableAfterMerge if is_merged else Comment.JiraNotAvailable
             notes = mr_manager.notes()
-            if not notes or notes[-1].message_id != Comment.JiraNotAvailable:
+            if not notes or notes[-1].message_id != comment:
                 mr_manager.add_comment(robocat.comments.Message(
-                    id=Comment.JiraNotAvailable,
+                    id=comment,
                     params={
                         "status_code": error.status_code,
                         "issue_keys": ", ".join(sorted(mr_manager.data.issue_keys)),
@@ -442,10 +460,14 @@ class Bot(threading.Thread):
         logger.warning(
             f"{event_data}: Jira is not available (HTTP {error.status_code}); retry "
             f"{event_data.jira_retries + 1} in {self.NETWORK_ERROR_RETRY_S} s.")
+        payload = (
+            GitlabMrEventData(
+                mr_id=merge_request_id, mr_state="merged", mr_previous_data={"state": "opened"})
+            if is_merged else GitlabMrEventData(mr_id=merge_request_id, mr_state="opened"))
         timer = threading.Timer(
             self.NETWORK_ERROR_RETRY_S,
             lambda: self._mr_queue.put(GitlabEventData(
-                payload=GitlabMrEventData(mr_id=merge_request_id, mr_state="opened"),
+                payload=payload,
                 event_type=GitlabEventType.merge_request,
                 jira_retries=event_data.jira_retries + 1)))
         timer.daemon = True
@@ -476,8 +498,14 @@ class Bot(threading.Thread):
         if (current_mr_state == "merged"
                 and previous_mr_state
                 and previous_mr_state != current_mr_state):
+            if (mr_manager.data.id in self._merge_requests_waiting_for_jira
+                    and mr_manager.is_post_merging_unfinished()):
+                logger.info(
+                    f"{mr_manager}: Merge Request was just merged; its Jira retry executes the "
+                    "rules after the merge.")
+                return
             logger.info(f"{mr_manager}: Merge Request was just merged; executing necessary rules.")
-            self._execute_rules(mr_manager, self.POST_MERGE_RULES)
+            self._execute_post_merge_actions(mr_manager)
             return
 
         if current_mr_state == "opened":
@@ -502,7 +530,7 @@ class Bot(threading.Thread):
                     jira=self._jira)
             if command.should_handle_mr_after_run:
                 if mr_manager.data.is_merged:
-                    results = self._execute_rules(mr_manager, self.POST_MERGE_RULES)
+                    results = self._execute_post_merge_actions(mr_manager)
                     checks = self._explain_rule_results(mr_manager, results)
                     summary = "**The MR is merged.** " + (
                         "All actions after the merge are done." if all(results.values())

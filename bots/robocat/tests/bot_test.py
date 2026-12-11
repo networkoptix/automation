@@ -2,10 +2,12 @@
 
 import queue
 from pathlib import Path
+from typing import cast
 from unittest.mock import MagicMock
 
 import gitlab
 import pytest
+import requests
 import robocat.bot
 from automation_tools.tests.fixtures import jira, repo_accessor, repo_versions
 from automation_tools.tests.gitlab_constants import (
@@ -203,6 +205,107 @@ class TestBot:
         comments = mr.mock_comments()
         assert len([c for c in comments if Comment.JiraNotAvailable.value.title in c]) == 1
         assert not [c for c in comments if Comment.ExceptionOccurred.value.title in c]
+
+    @pytest.mark.parametrize("jira_call", ["issue", "comments", "add_comment"])
+    @pytest.mark.parametrize(("jira_issues", "mr_state"), [
+        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "In progress"}], {
+            "blocking_discussions_resolved": True,
+            "needed_approvers_number": 0,
+            "commits_list": [{
+                "sha": DEFAULT_COMMIT["sha"],
+                "message": "msg",
+                "files": {},
+            }, GOOD_README_COMMIT_NEW_FILE],
+            "approvers_list": [OPEN_SOURCE_APPROVER_COMMON],
+            "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
+        }),
+    ])
+    def test_jira_outage_after_the_merge_finishes_the_jira_actions_later(
+            self, bot, mr, jira, monkeypatch, jira_call):
+        """Jira answers 503 after the merge (AUT-322): one comment; the retry adds the merge."""
+        monkeypatch.setattr(Bot, "NETWORK_ERROR_RETRY_S", 0)
+        jira_answer = getattr(jira._jira, jira_call)
+        requests_after_the_merge: list[str] = []
+
+        def jira_down_after_the_merge(*args):
+            """Jira answers until Robocat merges the MR, then it answers 503."""
+            if mr.state == "merged":
+                requests_after_the_merge.append(jira_call)
+                raise JIRAError(status_code=503, text="Service Unavailable")
+            return jira_answer(*args)
+
+        with monkeypatch.context() as outage:
+            outage.setattr(jira._jira, jira_call, jira_down_after_the_merge)
+            bot.process_event(GitlabEventData(
+                payload=GitlabMrEventData(mr_id=mr.iid, mr_state="opened"),
+                event_type=GitlabEventType.merge_request))
+            assert mr.state == "merged"
+            assert Emoji.UNFINISHED_POST_MERGING in [e.name for e in mr.awardemojis.list()]
+            requests_before_the_merge_event = len(requests_after_the_merge)
+            bot.process_event(GitlabEventData(
+                payload=GitlabMrEventData(
+                    mr_id=mr.iid, mr_state="merged", mr_previous_data={"state": "opened"}),
+                event_type=GitlabEventType.merge_request))
+            assert len(requests_after_the_merge) == requests_before_the_merge_event
+            retry = bot._mr_queue.get(timeout=5)
+            with pytest.raises(queue.Empty):
+                bot._mr_queue.get(timeout=0.5)
+
+        bot.process_event(retry)
+
+        jira_comments = jira._jira.issue(DEFAULT_JIRA_ISSUE_KEY).fields.comment.comments
+        assert len([c for c in jira_comments if "MrMergedToBranch" in c.body]) == 1
+        assert Emoji.UNFINISHED_POST_MERGING not in [e.name for e in mr.awardemojis.list()]
+        comments = mr.mock_comments()
+        assert len([c for c in comments if Comment.JiraNotAvailableAfterMerge.name in c]) == 1
+        assert not [c for c in comments if Comment.FailedMrMergedJiraComment.name in c]
+        assert not [c for c in comments if Comment.ExceptionOccurred.name in c]
+
+    @pytest.mark.parametrize(("jira_issues", "mr_state"), [
+        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "In progress"}], {
+            "blocking_discussions_resolved": True,
+            "needed_approvers_number": 0,
+            "commits_list": [{
+                "sha": DEFAULT_COMMIT["sha"],
+                "message": "msg",
+                "files": {},
+            }, GOOD_README_COMMIT_NEW_FILE],
+            "approvers_list": [OPEN_SOURCE_APPROVER_COMMON],
+            "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
+        }),
+    ])
+    def test_jira_timeouts_after_the_merge_keep_the_merged_comment(
+            self, bot, mr, jira, monkeypatch):
+        """Jira times out at the merge and at the merged webhook: a retry adds the comment."""
+        monkeypatch.setattr(Bot, "NETWORK_ERROR_RETRY_S", 0)
+        jira_issue = jira._jira.issue
+
+        def jira_times_out_after_the_merge(key: str):
+            """Jira answers until Robocat merges the MR, then it does not answer."""
+            if mr.state == "merged":
+                raise requests.exceptions.ReadTimeout("Read timed out. (read timeout=20)")
+            return jira_issue(key)
+
+        with monkeypatch.context() as outage:
+            outage.setattr(jira._jira, "issue", jira_times_out_after_the_merge)
+            bot.process_event(GitlabEventData(
+                payload=GitlabMrEventData(mr_id=mr.iid, mr_state="opened"),
+                event_type=GitlabEventType.merge_request))
+            assert mr.state == "merged"
+            bot.process_event(GitlabEventData(
+                payload=GitlabMrEventData(
+                    mr_id=mr.iid, mr_state="merged", mr_previous_data={"state": "opened"}),
+                event_type=GitlabEventType.merge_request))
+            retries = [bot._mr_queue.get(timeout=5), bot._mr_queue.get(timeout=5)]
+
+        assert [cast(GitlabMrEventData, r.payload)["mr_state"] for r in retries] == [
+            "opened", "merged"]
+        for retry in retries:
+            bot.process_event(retry)
+
+        jira_comments = jira_issue(DEFAULT_JIRA_ISSUE_KEY).fields.comment.comments
+        assert len([c for c in jira_comments if "MrMergedToBranch" in c.body]) == 1
+        assert Emoji.UNFINISHED_POST_MERGING not in [e.name for e in mr.awardemojis.list()]
 
     @pytest.mark.parametrize(("jira_issues", "mr_state"), [
         # Return to development on the second handle iteration if essential rule is ok but
@@ -690,10 +793,15 @@ class TestBot:
             "state": "merged",
         }),
     ])
+    @pytest.mark.parametrize(
+        "waits_for_jira", [False, True],
+        ids=["merged", "merged by hand while a Jira retry waits"])
     def test_post_merge_rules_run_exactly_once_per_merge(
-            self, project, repo_accessor, bot, mr):
+            self, project, repo_accessor, bot, mr, waits_for_jira):
         # Set up git repo so that a follow-up would be created by POST_MERGE_RULES.
         self._setup_follow_up_git_state(project, repo_accessor, mr)
+        if waits_for_jira:
+            bot._merge_requests_waiting_for_jira.add(mr.iid)
 
         mrs_before = len(project.mergerequests.list())
 
