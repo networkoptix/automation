@@ -126,7 +126,10 @@ class JiraIssue:
         return f"already_in_{version}"
 
     def add_comment(self, comment: JiraComment):
-        self._jira.add_comment(self._raw_issue, str(comment))
+        try:
+            self._jira.add_comment(self._raw_issue, str(comment))
+        except jira.exceptions.JIRAError as error:
+            raise JiraError(f"Unable to add a comment to the Issue {self}", error) from error
 
     def __str__(self):
         return self._raw_issue.key
@@ -156,8 +159,8 @@ class JiraIssue:
 
         except jira.exceptions.JIRAError as error:
             raise JiraError(
-                "Unable to get branches with merge requests for issue "
-                f"{issue.key}: {error}") from error
+                f"Unable to get branches with merge requests for issue {issue.key}",
+                error) from error
 
         return mr_ids
 
@@ -202,10 +205,14 @@ class JiraIssue:
 
     def bot_comments(self, message_ids: Iterable | None = None) -> list[JiraComment]:
         result = []
-        current_user = get_current_jira_user(self._jira)
+        try:
+            current_user = get_current_jira_user(self._jira)
+            comments = self._jira.comments(self._raw_issue)
+        except jira.exceptions.JIRAError as error:
+            raise JiraError(f"Unable to read the comments of the Issue {self}", error) from error
         current_user_comment_texts = (
             c.body
-            for c in self._jira.comments(self._raw_issue)
+            for c in comments
             if getattr(getattr(c, "author", None), "accountId", None) == current_user.username)
         for comment_text in current_user_comment_texts:
             try:
@@ -257,14 +264,17 @@ class JiraIssue:
         """Move the issue to a standard status by a transition that leads there; False if none."""
         name = (self._project_status_name(status) or "").casefold()
         configured = self._configured_transition_name(status)
-        transition_name = next(
-            (transition["name"] for transition in self._jira.transitions(self._raw_issue)
-             if str(transition["to"]["name"]).casefold() == name
-             and (configured is None or transition["name"] == configured)),
-            None)
-        if transition_name is None:
-            return False
-        self._jira.transition_issue(self._raw_issue, transition_name)
+        try:
+            transition_name = next(
+                (transition["name"] for transition in self._jira.transitions(self._raw_issue)
+                 if str(transition["to"]["name"]).casefold() == name
+                 and (configured is None or transition["name"] == configured)),
+                None)
+            if transition_name is None:
+                return False
+            self._jira.transition_issue(self._raw_issue, transition_name)
+        except jira.exceptions.JIRAError as error:
+            raise JiraError(f"Unable to move the Issue {self} to {status!r}", error) from error
         return True
 
     @property
@@ -358,15 +368,23 @@ class JiraIssue:
                 f'Unable to find a transition to move the Issue {self} of type "{self.type_name}" '
                 f'from status "{self.status}" to status "{target_status}"')
 
-        self._jira.transition_issue(self._raw_issue, review_transition_name)
+        try:
+            self._jira.transition_issue(self._raw_issue, review_transition_name)
+        except jira.exceptions.JIRAError as error:
+            raise JiraError(
+                f"Unable to move the Issue {self} to {target_status!r}", error) from error
         return True
 
     def _get_transition_name(self, target_status: JiraStatus) -> str:
         configured = self._configured_transition_name(target_status)
-        transitions = [
-            transition for transition in self._jira.transitions(self._raw_issue)
-            if transition["to"]["name"] == self._project_status_name(target_status)
-            and (configured is None or transition["name"] == configured)]
+        try:
+            transitions = [
+                transition for transition in self._jira.transitions(self._raw_issue)
+                if transition["to"]["name"] == self._project_status_name(target_status)
+                and (configured is None or transition["name"] == configured)]
+        except jira.exceptions.JIRAError as error:
+            raise JiraError(
+                f"Unable to read the transitions of the Issue {self}", error) from error
         return transitions[0]["name"] if transitions else None
 
     def _configured_transition_name(self, target_status: JiraStatus) -> str | None:
@@ -412,7 +430,11 @@ class JiraIssue:
 
     def _add_label(self, label: str):
         self._raw_issue.fields.labels.append(label)
-        self._raw_issue.update(fields={"labels": self._raw_issue.fields.labels})
+        try:
+            self._raw_issue.update(fields={"labels": self._raw_issue.fields.labels})
+        except jira.exceptions.JIRAError as error:
+            raise JiraError(
+                f"Unable to add the label {label!r} to the Issue {self}", error) from error
 
     @property
     def assignee(self) -> automation_tools.utils.User | None:

@@ -86,6 +86,7 @@ class Bot(threading.Thread):
     LONG_WAIT_THRESHOLD_S = 30
     NETWORK_ERROR_RETRY_S = 30  # GitLab or Jira gets time to recover before the next try.
     NETWORK_ERROR_RETRIES = 5  # Then the next event of the MR tries again.
+    JIRA_OUTAGE_RETRIES = 10
 
     PRE_MERGE_RULES = [
         "essential", "nx_submodule", "commit_message", "job_status", "jira_status", "workflow"]
@@ -158,6 +159,7 @@ class Bot(threading.Thread):
                        if rule.identifier in (self.config.enabled_rules or all_rule_identiers)}
         self._mr_queue = mr_queue
         self._polling = False  # By default assume that we are in the "webhook" mode.
+        self._merge_requests_waiting_for_jira: set[int] = set()
 
     def handle(self, mr_manager: MergeRequestManager) -> tuple[list[str], str]:
         """Process the MR; return a line for each check and a summary of the result."""
@@ -366,6 +368,9 @@ class Bot(threading.Thread):
               event_memory(event_data.label()), event_flight_recorder(event_data.label())):
             try:
                 _log_processing_start()
+                if event_data.jira_retries:
+                    self._merge_requests_waiting_for_jira.discard(
+                        cast(GitlabMrEventData, event_data.payload)["mr_id"])
                 if mr_manager := self._create_mr_manager_by_event_data(event_data):
                     name_merge_request(mr_manager.data.id)
                     self.event_handler[event_data.event_type](
@@ -374,6 +379,13 @@ class Bot(threading.Thread):
             except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as error:
                 record_failure(error)
                 self._retry_after_network_error(event_data, error)
+            except JiraError as error:
+                record_failure(error)
+                if error.is_temporary and mr_manager and not mr_manager.data.is_merged:
+                    self._retry_when_jira_answers(event_data, mr_manager, error)
+                else:
+                    create_exception_comment(
+                        event_data=event_data, exception=error, mr_manager=mr_manager)
             except Exception as e:
                 record_failure(e)
                 create_exception_comment(
@@ -395,6 +407,48 @@ class Bot(threading.Thread):
                 payload=event_data.payload, event_type=event_data.event_type,
                 network_retries=retries + 1)))
         timer.daemon = True  # Robocat can stop while it waits.
+        timer.start()
+
+    def _retry_when_jira_answers(
+            self, event_data: GitlabEventData, mr_manager: MergeRequestManager,
+            error: JiraError):
+        """Tell the user once that Jira is not available and check the MR again for a while."""
+        merge_request_id = mr_manager.data.id
+        if event_data.jira_retries >= self.JIRA_OUTAGE_RETRIES:
+            logger.warning(
+                f"{event_data}: Jira is not available (HTTP {error.status_code}); no more "
+                "retries: the next event of the MR checks it again.")
+            return
+        if not event_data.jira_retries:
+            if merge_request_id in self._merge_requests_waiting_for_jira:
+                logger.info(
+                    f"{event_data}: Jira is not available (HTTP {error.status_code}); the MR "
+                    "already waits for its retry.")
+                return
+            notes = mr_manager.notes()
+            if not notes or notes[-1].message_id != Comment.JiraNotAvailable:
+                mr_manager.add_comment(robocat.comments.Message(
+                    id=Comment.JiraNotAvailable,
+                    params={
+                        "status_code": error.status_code,
+                        "issue_keys": ", ".join(sorted(mr_manager.data.issue_keys)),
+                        "retry_s": self.NETWORK_ERROR_RETRY_S,
+                        "retry_minutes": (
+                            self.NETWORK_ERROR_RETRY_S * self.JIRA_OUTAGE_RETRIES // 60),
+                        "bot_gitlab_username": self._username,
+                    }))
+
+        self._merge_requests_waiting_for_jira.add(merge_request_id)
+        logger.warning(
+            f"{event_data}: Jira is not available (HTTP {error.status_code}); retry "
+            f"{event_data.jira_retries + 1} in {self.NETWORK_ERROR_RETRY_S} s.")
+        timer = threading.Timer(
+            self.NETWORK_ERROR_RETRY_S,
+            lambda: self._mr_queue.put(GitlabEventData(
+                payload=GitlabMrEventData(mr_id=merge_request_id, mr_state="opened"),
+                event_type=GitlabEventType.merge_request,
+                jira_retries=event_data.jira_retries + 1)))
+        timer.daemon = True
         timer.start()
 
     @traced_step("find MR")

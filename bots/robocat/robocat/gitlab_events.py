@@ -69,6 +69,7 @@ class GitlabEventData:
     # Lower value means higher priority, hence older events are processed first.
     priority: int = field(default_factory=time.time_ns)
     network_retries: int = field(compare=False, default=0)  # Tries again after network errors.
+    jira_retries: int = field(compare=False, default=0)
     event_time: float | None = field(compare=False, default=None)
 
     def label(self) -> str:

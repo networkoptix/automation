@@ -22,7 +22,7 @@ STORED_NAMES = [
     "CommandSetDraftFollowUpMode", "CommandNotExecuted", "CommandUnknown",
     "FailedCheckForSuccessfulPipeline", "FailedCheckForConflictsWithTargetBranch",
     "FailedCheckForUnresolvedThreads", "FailedCheckForNoSupportedProject",
-    "FailedJobNotification", "ExceptionOccurred", "CannotApproveAsUser",
+    "FailedJobNotification", "ExceptionOccurred", "JiraNotAvailable", "CannotApproveAsUser",
     "FollowUpExistsForTheBranch", "UnknownBranchWhenCreatingFollowUp",
     "ManualResolutionRequired", "FailedMrMergedJiraComment", "UnknownProjectWhenClosingIssue",
     "RefuseRunPipelineMessage", "AuthorizedApproversAssigned",

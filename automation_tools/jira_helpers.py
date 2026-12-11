@@ -1,6 +1,7 @@
 ## Copyright 2018-present Network Optix, Inc. Licensed under MPL 2.0: www.mozilla.org/MPL/2.0/
 
 from collections.abc import Mapping
+from http import HTTPStatus
 from typing import Final, Literal, TypedDict
 
 import jira.exceptions
@@ -11,6 +12,14 @@ import automation_tools.utils
 class JiraError(automation_tools.utils.AutomationError):
     def __init__(self, message: str, jira_error: jira.exceptions.JIRAError = None):
         super().__init__(message + (': ' + str(jira_error) if jira_error else ""))
+        self.status_code = jira_error.status_code if jira_error else None
+
+    @property
+    def is_temporary(self) -> bool:
+        """Whether Jira is not available for some time: it answered HTTP 429 or 5xx."""
+        return self.status_code is not None and (
+            self.status_code == HTTPStatus.TOO_MANY_REQUESTS
+            or self.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
 class JiraStatusChangeError(JiraError):

@@ -3,11 +3,13 @@
 import jira
 import pytest
 from automation_tools.jira import JiraAccessor, JiraIssue
+from automation_tools.jira_comments import JiraComment, JiraMessageId
 from automation_tools.jira_helpers import (
     JIRA_STATUS_CLOSED,
     JIRA_STATUS_OPEN,
     JIRA_STATUS_PROGRESS,
     JIRA_STATUS_REVIEW,
+    JiraError,
 )
 from automation_tools.tests.fake_jira_server import (
     JIRA_URL,
@@ -94,3 +96,25 @@ class TestProjectTransitions:
         assert not issue.move_to(JIRA_STATUS_CLOSED)
 
         assert server.transitions_made == []
+
+
+class TestJiraOutage:
+    """Each Jira call of an Issue tells Robocat that Jira is not available (AUT-321)."""
+
+    @pytest.mark.parametrize("call", [
+        lambda issue: issue.add_comment(
+            JiraComment(message_id=JiraMessageId.IssueReadyToVerify, params={})),
+        lambda issue: issue.has_bot_comment(JiraMessageId.MrMergedToBranch),
+        lambda issue: issue.move_to(JIRA_STATUS_CLOSED),
+        lambda issue: issue.try_finalize(),
+        lambda issue: issue.get_related_merge_request_ids(),
+    ], ids=["add_comment", "has_bot_comment", "move_to", "try_finalize", "remote_links"])
+    def test_a_rate_limit_gives_a_temporary_jira_error(self, monkeypatch, call):
+        """Jira answers 429 after Robocat read the Issue: the call raises a temporary error."""
+        issue, server = vms_bug_with(monkeypatch, VMS_CLOSE)
+        server.rate_limited_requests = 1
+
+        with pytest.raises(JiraError) as error:
+            call(issue)
+
+        assert error.value.is_temporary

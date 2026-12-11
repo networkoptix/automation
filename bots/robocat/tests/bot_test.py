@@ -25,6 +25,7 @@ from automation_tools.tests.mocks.git_mocks import BranchMock, CommitMock
 from automation_tools.tests.mocks.merge_request import VersionsManagerMock
 from automation_tools.tests.mocks.project import ProjectMock
 from automation_tools.utils import merge_dicts, parse_config_file
+from jira.exceptions import JIRAError
 from robocat.award_emoji_manager import AwardEmojiManager
 from robocat.bot import (
     Bot,
@@ -76,6 +77,11 @@ _TWO_COMMITS_NEED_REBASE = [  # Two commits, squashing is required, the MR needs
         "detailed_merge_status": "need_rebase",
     }),
 ]
+
+
+def jira_service_unavailable(key: str):
+    """Jira's answer to every Issue request during an outage."""
+    raise JIRAError(status_code=503, text="Service Unavailable")
 
 
 class TestBotInit:
@@ -142,6 +148,61 @@ class TestBot:
         mr.prepared_at = "2026-10-28T15:42:30.293+03:00"  # GitLab has made the diff.
         bot.process_event(event)
         assert Emoji.WATCHING in [e.name for e in mr.awardemojis.list()]
+
+    @pytest.mark.parametrize(("jira_issues", "mr_state"), [
+        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"]}], {}),
+    ])
+    def test_jira_outage_gives_one_comment_and_retries_until_jira_answers(
+            self, bot, mr, jira, monkeypatch):
+        """Jira answers 503 (AUT-321): one comment, one waiting retry, no stack trace."""
+        monkeypatch.setattr(Bot, "NETWORK_ERROR_RETRY_S", 0)
+        event = GitlabEventData(
+            payload=GitlabMrEventData(mr_id=mr.iid, mr_state="opened"),
+            event_type=GitlabEventType.merge_request)
+
+        with monkeypatch.context() as outage:
+            outage.setattr(jira._jira, "issue", jira_service_unavailable)
+            bot.process_event(event)
+            bot.process_event(event)
+            first_retry = bot._mr_queue.get(timeout=5)
+            with pytest.raises(queue.Empty):
+                bot._mr_queue.get(timeout=0.5)
+            bot.process_event(first_retry)
+            second_retry = bot._mr_queue.get(timeout=5)
+
+        bot.process_event(second_retry)
+
+        with pytest.raises(queue.Empty):
+            bot._mr_queue.get(timeout=0.5)
+        assert second_retry.jira_retries == 2
+        comments = mr.mock_comments()
+        assert len([c for c in comments if Comment.JiraNotAvailable.value.title in c]) == 1
+        assert not [c for c in comments if Comment.ExceptionOccurred.value.title in c]
+
+    @pytest.mark.parametrize(("jira_issues", "mr_state"), [
+        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"]}], {}),
+    ])
+    def test_long_jira_outage_stops_the_retries_and_keeps_one_comment(
+            self, bot, mr, jira, monkeypatch):
+        """Jira is down longer than the retries: they stop; the next event adds no comment."""
+        monkeypatch.setattr(Bot, "NETWORK_ERROR_RETRY_S", 0)
+        monkeypatch.setattr(Bot, "JIRA_OUTAGE_RETRIES", 1)
+        monkeypatch.setattr(jira._jira, "issue", jira_service_unavailable)
+        event = GitlabEventData(
+            payload=GitlabMrEventData(mr_id=mr.iid, mr_state="opened"),
+            event_type=GitlabEventType.merge_request)
+
+        bot.process_event(event)
+        bot.process_event(bot._mr_queue.get(timeout=5))
+        with pytest.raises(queue.Empty):
+            bot._mr_queue.get(timeout=0.5)
+
+        bot.process_event(event)
+
+        assert bot._mr_queue.get(timeout=5).jira_retries == 1
+        comments = mr.mock_comments()
+        assert len([c for c in comments if Comment.JiraNotAvailable.value.title in c]) == 1
+        assert not [c for c in comments if Comment.ExceptionOccurred.value.title in c]
 
     @pytest.mark.parametrize(("jira_issues", "mr_state"), [
         # Return to development on the second handle iteration if essential rule is ok but

@@ -37,6 +37,7 @@ class Emoji(StrEnum):  # No @unique: names that share an emoji become aliases of
     JOB_FAILED = "exclamation"
     EXCEPTION_OCCURRED = "exclamation"
     JIRA_COMMENT_FAILED = "exclamation"
+    JIRA_NOT_AVAILABLE = "hourglass_flowing_sand"
     JIRA_ISSUE_NOT_CLOSED = "warning"
     MERGE_REJECTED = "warning"
     REBASE_REJECTED = "warning"
@@ -435,6 +436,15 @@ Job `{job_name}` has failed. Please, investigate and fix the problem.
         text="""
 An exception occurred while Robocat was processing this Merge Request. Open "Details" for the
 exception type and the stack trace.
+""")
+    JiraNotAvailable = CommentTemplate(
+        title="Jira is not available",
+        emoji=Emoji.JIRA_NOT_AVAILABLE,
+        text="""
+Robocat cannot check this Merge Request now: the checks need its Jira Issues ({issue_keys}),
+but Jira does not answer (HTTP {status_code}). Robocat tries again every {retry_s} s for
+{retry_minutes} minutes. After that, Robocat checks this Merge Request again at its next push or
+pipeline, or when you write `@{bot_gitlab_username} process`.
 """)
     CannotApproveAsUser = CommentTemplate(
         title="Cannot approve",
