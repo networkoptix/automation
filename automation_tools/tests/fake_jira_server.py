@@ -119,6 +119,12 @@ class FakeJiraServer(BaseAdapter):
             return jira_answer(request, 429, {"errorMessages": ["Rate limit exceeded."]})
         if (method, path) == ("GET", "/rest/api/2/myself"):
             return jira_answer(request, 200, self.myself)
+        if (method, path) == ("GET", "/rest/api/2/serverInfo"):
+            return jira_answer(request, 200, {"deploymentType": "Cloud"})
+        if (method, path) == ("GET", "/rest/api/2/field"):
+            return jira_answer(request, 200, [])
+        if (method, path) == ("GET", "/rest/api/2/search/jql"):
+            return jira_answer(request, 200, {"issues": list(self.issues.values())})
         if method == "GET" and (versions := re.fullmatch(r"/rest/api/2/project/(\w+)/versions",
                                                          path)):
             return jira_answer(request, 200, self._project_versions.get(versions.group(1), []))
