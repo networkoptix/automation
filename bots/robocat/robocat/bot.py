@@ -274,7 +274,10 @@ class Bot(threading.Thread):
                     project_path=self._project_manager.data.path)
                 if issue.has_bot_comment(
                         message_id=JiraMessageId.MrMergedToBranch,
-                        params={JiraCommentDataKey.MrId: str(mr_manager.data.id)}):
+                        params={
+                            JiraCommentDataKey.MrId: str(mr_manager.data.id),
+                            JiraCommentDataKey.MrBranch: str(branch_descriptor),
+                        }):
                     continue
 
                 original_mr_id = mr_manager.get_original_mr_id() or mr_manager.data.id

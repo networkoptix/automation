@@ -9,6 +9,7 @@ import gitlab
 import pytest
 import requests
 import robocat.bot
+from automation_tools.jira_comments import JiraComment, JiraCommentDataKey, JiraMessageId
 from automation_tools.tests.fixtures import jira, repo_accessor, repo_versions
 from automation_tools.tests.gitlab_constants import (
     BAD_OPENSOURCE_COMMIT,
@@ -16,6 +17,7 @@ from automation_tools.tests.gitlab_constants import (
     BOT_NAME,
     DEFAULT_COMMIT,
     DEFAULT_JIRA_ISSUE_KEY,
+    DEFAULT_MR_ID,
     FILE_COMMITS_SHA,
     FORK_PROJECT_ID,
     GOOD_README_COMMIT_NEW_FILE,
@@ -62,6 +64,20 @@ from tests.fixtures import (
 
 _CONFIG_TEMPLATE = (
     Path(__file__).parents[4].resolve() / "bots/robocat/config_template.yaml")
+
+_OTHER_PROJECT_BRANCH = "dev/other_project:master"
+_OTHER_PROJECT_MERGED_COMMENT = str(JiraComment(
+    message_id=JiraMessageId.MrMergedToBranch,
+    params={
+        "mr_name": "Other MR",
+        "mr_url": f"https://gitlab.example.com/dev/other_project/-/merge_requests/{DEFAULT_MR_ID}",
+        "mr_branch": _OTHER_PROJECT_BRANCH,
+    },
+    data={
+        JiraCommentDataKey.MrId.name: DEFAULT_MR_ID,
+        JiraCommentDataKey.OriginalMrId.name: DEFAULT_MR_ID,
+        JiraCommentDataKey.MrBranch.name: _OTHER_PROJECT_BRANCH,
+    }))
 
 
 _TWO_COMMITS_NEED_REBASE = [  # Two commits, squashing is required, the MR needs a rebase.
@@ -260,6 +276,39 @@ class TestBot:
         assert len([c for c in comments if Comment.JiraNotAvailableAfterMerge.name in c]) == 1
         assert not [c for c in comments if Comment.FailedMrMergedJiraComment.name in c]
         assert not [c for c in comments if Comment.ExceptionOccurred.name in c]
+
+    @pytest.mark.parametrize("jira_issues", [
+        [{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "In progress"}],
+        [{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "In progress",
+          "comments_list": [_OTHER_PROJECT_MERGED_COMMENT]}],
+    ], ids=["no earlier comment", "same MR number in another project"])
+    @pytest.mark.parametrize("mr_state", [{
+        "iid": DEFAULT_MR_ID,
+        "blocking_discussions_resolved": True,
+        "needed_approvers_number": 0,
+        "commits_list": [{
+            "sha": DEFAULT_COMMIT["sha"],
+            "message": "msg",
+            "files": {},
+        }, GOOD_README_COMMIT_NEW_FILE],
+        "approvers_list": [OPEN_SOURCE_APPROVER_COMMON],
+        "pipelines_list": [(FILE_COMMITS_SHA["good_dontreadme"], "success")],
+    }])
+    def test_the_merged_comment_is_added_once_per_merge_request(
+            self, bot, mr, jira, jira_issues):
+        """A stale event adds no second merged comment; another project's MR does not count."""
+        opened_event = GitlabEventData(
+            payload=GitlabMrEventData(mr_id=mr.iid, mr_state="opened"),
+            event_type=GitlabEventType.merge_request)
+        bot.process_event(opened_event)
+        assert mr.state == "merged"
+
+        bot.process_event(opened_event)
+
+        jira_comments = jira._jira.issue(DEFAULT_JIRA_ISSUE_KEY).fields.comment.comments
+        earlier_comments = len(jira_issues[0].get("comments_list", []))
+        assert len([c for c in jira_comments if "MrMergedToBranch" in c.body]) == (
+            earlier_comments + 1)
 
     @pytest.mark.parametrize(("jira_issues", "mr_state"), [
         ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "In progress"}], {

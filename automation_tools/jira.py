@@ -227,7 +227,7 @@ class JiraIssue:
     def has_bot_comment(
             self, message_id: JiraMessageId, params: dict[JiraCommentDataKey, str] = None) -> bool:
         for comment in self.bot_comments(message_ids=[message_id]):
-            if not params or all(comment.data.get(k.name) == v for k, v in params.items()):
+            if not params or all(str(comment.data.get(k.name)) == v for k, v in params.items()):
                 return True
         return False
 
