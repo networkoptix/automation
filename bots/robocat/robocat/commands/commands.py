@@ -135,6 +135,40 @@ class DraftFollowUpCommand(BaseCommand):
             default_branch_project_mapping=config.jira.project_mapping)
 
 
+@robocat_command(verb='info', confirmation_message_id=Comment.CommandInfo)
+class InfoCommand(BaseCommand):
+    """Show the links to the Robocat documentation and where to ask for help."""
+
+    def run(self, mr_manager: MergeRequestManager, config: Config, **_):
+        logger.info(f'Executing "{self}" for {mr_manager}')
+        if not config.info_command:
+            mr_manager.add_comment(robocat.comments.Message(
+                id=Comment.CommandNotExecuted,
+                params={
+                    'command': self.command,
+                    'explanation': 'no links are set in the Robocat configuration',
+                }))
+            return
+        mr_manager.add_comment(robocat.comments.Message(
+            id=self._confirmation_message_id,
+            params={'links': "\n".join(
+                f"- [{link.title}]({link.url})" for link in config.info_command.links)}))
+
+
+@robocat_command(verb='help', confirmation_message_id=Comment.CommandHelp)
+class HelpCommand(BaseCommand):
+    """Show the list of Robocat commands."""
+
+    def run(self, mr_manager: MergeRequestManager, **_):
+        from robocat.commands import parser
+
+        logger.info(f'Executing "{self}" for {mr_manager}')
+        mr_manager.add_comment(robocat.comments.Message(
+            id=self._confirmation_message_id,
+            params={'command_list': "\n- ".join(
+                cls.description() for cls in parser.command_classes())}))
+
+
 @robocat_command(verb='__unknown__', confirmation_message_id=Comment.CommandUnknown)
 class UnknownCommand(BaseCommand):
     '''Inform the user that the command is not recognized'''

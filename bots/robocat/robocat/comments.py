@@ -390,6 +390,22 @@ remove **this** comment.
         title="Unknown command",
         emoji=Emoji.COMMAND_UNKNOWN,
         text="Command **{command!r}** is not recognized by Robocat.")
+    CommandInfo = CommentTemplate(
+        title="Robocat information",
+        emoji=Emoji.NOTIFICATION,
+        text="""
+{links}
+
+To see the Robocat commands, use the `help` command.
+""")
+    CommandHelp = CommentTemplate(
+        title="Robocat commands",
+        emoji=Emoji.NOTIFICATION,
+        text="""
+To run a command, add a comment that starts with the mention of Robocat, followed by the command,
+as in this `help` command. The commands are:
+- {command_list}
+""")
 
     # Merge checks.
     FailedCheckForSuccessfulPipeline = CommentTemplate(

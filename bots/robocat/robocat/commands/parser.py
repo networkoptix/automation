@@ -5,6 +5,8 @@ from robocat.commands.commands import (
     BaseCommand,
     DraftFollowUpCommand,
     FollowUpCommand,
+    HelpCommand,
+    InfoCommand,
     ProcessCommand,
     RunPipelineCommand,
     UnknownCommand,
@@ -12,7 +14,14 @@ from robocat.commands.commands import (
 
 
 def command_classes() -> list[type[BaseCommand]]:
-    return [ProcessCommand, RunPipelineCommand, FollowUpCommand, DraftFollowUpCommand]
+    return [
+        ProcessCommand,
+        RunPipelineCommand,
+        FollowUpCommand,
+        DraftFollowUpCommand,
+        InfoCommand,
+        HelpCommand,
+    ]
 
 
 def create_command_from_text(username: str, text: str) -> BaseCommand | None:

@@ -65,3 +65,11 @@ nx_submodule_check_rule:
   - build_utils/tool1
   - conan_profiles
   - open/artifacts/artifact1
+
+# Links that Robocat posts as the answer to the "info" command.
+info_command:
+  links:
+  - title: Robocat documentation
+    url: https://example.com/robocat/readme.md
+  - title: Where to ask for help
+    url: https://example.com/help

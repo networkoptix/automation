@@ -109,6 +109,17 @@ class CommitMessageRuleConfig(CommonRuleConfig):
     pass
 
 
+class InfoLinkConfig(BaseModel):
+    title: str = Field(description="Text of the link.", min_length=1)
+    url: str = Field(description="HTTPS address of the link.", pattern=r"^https://\S+$")
+
+
+class InfoCommandConfig(BaseModel):
+    links: list[InfoLinkConfig] = Field(
+        description="Links that Robocat posts as the answer to the \"info\" command.",
+        min_length=1)
+
+
 class Config(BaseModel):
     jira: JiraConfig
     repo: RepoConfig
@@ -120,3 +131,4 @@ class Config(BaseModel):
     essential_check_rule: EssentialRuleConfig | None = None
     workflow_check_rule: WorkflowCheckRuleConfig | None = None
     commit_message_check_rule: CommitMessageRuleConfig | None = None
+    info_command: InfoCommandConfig | None = None

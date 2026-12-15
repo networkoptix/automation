@@ -92,6 +92,8 @@ For now the following commands are supported:
 - `draft-follow-up`: For merged Merge Requests, this command works like `follow-up`, but the
     follow-up Merge Requests are created in the Draft mode. For unmerged Merge Requests, no
     immediate action takes place - the command just changes the mode of follow-up creation.
+- `info`: Show the links to the Robocat documentation and where to ask for help.
+- `help`: Show the list of Robocat commands.
 
 ## Implementation details
 

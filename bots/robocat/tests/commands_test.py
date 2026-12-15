@@ -22,11 +22,14 @@ from robocat.bot import Bot, GitlabCommentEventData, GitlabEventData, GitlabEven
 from robocat.commands.commands import (
     BaseCommand,
     FollowUpCommand,
+    HelpCommand,
+    InfoCommand,
     ProcessCommand,
     RunPipelineCommand,
     UnknownCommand,
 )
 from robocat.comments import Comment, Emoji
+from robocat.config import InfoCommandConfig, InfoLinkConfig
 from robocat.merge_request_manager import MergeRequestManager
 
 from tests.fixtures import (
@@ -63,6 +66,8 @@ class TestRobocatCommands:
         (f"@{BOT_USERNAME} run-pipeline", RunPipelineCommand),
         (f"@{BOT_USERNAME} follow-up", FollowUpCommand),
         (f"@{BOT_USERNAME} follow_up", FollowUpCommand),
+        (f"@{BOT_USERNAME} info", InfoCommand),
+        (f"@{BOT_USERNAME} help", HelpCommand),
     ])
     def test_command_parsing(
             self, comment: str, command_class: type[BaseCommand] | None):
@@ -326,3 +331,38 @@ class TestRobocatCommands:
         notes = mr_manager.notes()
         assert notes[0].message_id == Comment.CommandSetDraftFollowUpMode, (
             f"Draft follow-up mode marker is not found in notes: {[n.message_id for n in notes]}")
+
+    @pytest.mark.parametrize(("mr_state", "jira_issues"), [({}, [])])
+    @pytest.mark.parametrize(("command", "info_command", "expected_comment", "expected_text"), [
+        ("help", None, Comment.CommandHelp,
+            "- `info`: Show the links to the Robocat documentation and where to ask for help.\n"
+            "- `help`: Show the list of Robocat commands."),
+        (
+            "info",
+            InfoCommandConfig(links=[
+                InfoLinkConfig(title="Docs", url="https://example.com/docs"),
+                InfoLinkConfig(title="Help", url="https://example.com/help"),
+            ]),
+            Comment.CommandInfo,
+            "- [Docs](https://example.com/docs)\n- [Help](https://example.com/help)",
+        ),
+        ("info", None, Comment.CommandNotExecuted, "no links are set in the Robocat config"),
+    ])
+    def test_info_and_help(
+            self,
+            bot: Bot,
+            mr: MergeRequestMock,
+            mr_manager: MergeRequestManager,
+            monkeypatch: pytest.MonkeyPatch,
+            command: str,
+            info_command: InfoCommandConfig | None,
+            expected_comment: Comment,
+            expected_text: str):
+        monkeypatch.setattr(bot.config, "info_command", info_command)
+        payload = GitlabCommentEventData(
+            mr_id=mr.iid, mr_state=mr.state, added_comment=f"@{BOT_USERNAME} {command}")
+        bot.process_event(GitlabEventData(payload=payload, event_type=GitlabEventType.comment))
+
+        mr_manager._mr.load_discussions()
+        assert [n.message_id for n in mr_manager.notes()] == [expected_comment]
+        assert expected_text in mr.mock_comments()[-1]
