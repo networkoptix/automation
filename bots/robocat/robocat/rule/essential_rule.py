@@ -23,6 +23,7 @@ class EssentialRuleExecutionResultClass(RuleExecutionResultClass, Enum):
     pipeline_running: "EssentialRuleExecutionResultClass"
     pipeline_failed: "EssentialRuleExecutionResultClass"
     no_suitable_pipeline: "EssentialRuleExecutionResultClass"
+    pipeline_status_changed: "EssentialRuleExecutionResultClass"
     rebase_in_progress: "EssentialRuleExecutionResultClass"
     unresolved_threads: "EssentialRuleExecutionResultClass"
 
@@ -42,6 +43,9 @@ class EssentialRule(BaseRule):
             "pipeline_running": "Pipeline is running",
             "pipeline_failed": "The last pipeline failed",
             "no_suitable_pipeline": "The MR has no pipeline yet",
+            "pipeline_status_changed": (
+                "The pipeline status changed during the check. Robocat checks again on the next "
+                "event"),
             "rebase_in_progress": "GitLab is rebasing the MR",
             "unresolved_threads": "The MR has unresolved threads",
         })
@@ -130,6 +134,12 @@ class EssentialRule(BaseRule):
         if last_pipeline_status == PipelineStatus.running:
             mr_manager.ensure_wait_state(WaitReason.pipeline_running)
             return self.ExecutionResult.pipeline_running
+
+        if last_pipeline_status == PipelineStatus.skipped:
+            logger.info(
+                f"{mr_manager}: The last pipeline status changed to skipped after the pipeline "
+                "list was read")
+            return self.ExecutionResult.pipeline_status_changed
 
         if not mr_data.blocking_discussions_resolved:
             mr_manager.explain_check_failure(CheckFailureReason.unresolved_threads)

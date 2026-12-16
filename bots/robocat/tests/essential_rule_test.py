@@ -429,6 +429,26 @@ class TestEssentialRule:
         # Now essential rule should pass
         assert essential_rule.execute(fresh_mr_manager)
 
+    @pytest.mark.parametrize("mr_state", [{
+        "needed_approvers_number": 0,
+        "pipelines_list": [(DEFAULT_COMMIT["sha"], "running")],
+    }])
+    @pytest.mark.parametrize("new_status", ["manual", "canceled"])
+    def test_pipeline_status_changed_after_the_list_read(
+            self, essential_rule, mr_manager, project, monkeypatch, new_status):
+        """A running pipeline that becomes manual or canceled between two reads is not an error."""
+        read_pipeline = project.pipelines.get
+
+        def read_pipeline_after_status_change(pipeline_id, **kwargs):
+            pipeline = read_pipeline(pipeline_id, **kwargs)
+            pipeline.status = new_status
+            return pipeline
+
+        monkeypatch.setattr(project.pipelines, "get", read_pipeline_after_status_change)
+
+        assert essential_rule.execute(mr_manager) == (
+            EssentialRule.ExecutionResult.pipeline_status_changed)
+
     @pytest.mark.parametrize("mr_state", [
         # Good MR linked to a good Jira Project.
         {
