@@ -94,6 +94,20 @@ ALLOWED_VERSIONS_SETS = {
             "Next release development/ongoing development"
         ),
     ],
+    "CCS": [
+        AllowedVersionSet(
+            {'master (discovery_1.0)'},
+            "Ongoing release development"
+        ),
+        AllowedVersionSet(
+            {'master (mediator_1.0)'},
+            "Ongoing release development"
+        ),
+        AllowedVersionSet(
+            {'master (relay_1.0)'},
+            "Ongoing release development"
+        ),
+    ],
 }
 
 IGNORE_LABEL = "hide_from_police"
