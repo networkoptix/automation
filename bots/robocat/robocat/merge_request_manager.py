@@ -816,6 +816,37 @@ class MergeRequestManager:
     def is_mr_assigned_to_current_user(self) -> bool:
         return self._current_user in self._mr.assignees
 
+    def assign_to_new_mr(self, user_id: int, skip_authors: list[str]) -> bool:
+        """Assign Robocat to the ready MR unless skipped or assigned before; True if it did."""
+        if self._mr.is_closed or self._mr.is_merged or self._mr.work_in_progress:
+            return False
+
+        author = self._mr.author.username
+        if author.lower() in {skipped_author.lower() for skipped_author in skip_authors}:
+            logger.info(
+                f"{self}: New MR of {author}, who is in auto_assign_skip_authors; Robocat does "
+                "not assign itself.")
+            return False
+
+        if self._was_assignee():
+            logger.info(
+                f"{self}: Robocat was an assignee of this MR before; it does not assign itself "
+                "again.")
+            return False
+
+        logger.info(f"{self}: New MR; Robocat assigns itself.")
+        self._mr.add_assignee(user_id)
+        return True
+
+    def _was_assignee(self) -> bool:
+        """Whether a GitLab system note shows that Robocat was ever an assignee of the MR."""
+        if not self._current_user:
+            return False
+        mention = re.compile(rf"@{re.escape(self._current_user)}\b")
+        return any(
+            note.get("system") and "assigned" in note["body"] and mention.search(note["body"])
+            for note in self._mr.notes_data())
+
     def unassign_from_old_mr(self, max_age_days: int) -> bool:
         """Unassign Robocat once from an MR created max_age_days ago or more; True if it did."""
         if datetime.now(timezone.utc) - self._mr.created_at < timedelta(days=max_age_days):

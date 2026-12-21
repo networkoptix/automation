@@ -15,6 +15,7 @@ from automation_tools.tests.gitlab_constants import (
     BAD_OPENSOURCE_COMMIT,
     BOT_EMAIL,
     BOT_NAME,
+    BOT_USERNAME,
     DEFAULT_COMMIT,
     DEFAULT_JIRA_ISSUE_KEY,
     DEFAULT_MR_ID,
@@ -166,6 +167,32 @@ class TestBot:
         mr.prepared_at = "2026-10-28T15:42:30.293+03:00"  # GitLab has made the diff.
         bot.process_event(event)
         assert Emoji.WATCHING in [e.name for e in mr.awardemojis.list()]
+
+    @pytest.mark.parametrize(("jira_issues", "mr_state"), [
+        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"]}], {}),
+    ])
+    @pytest.mark.parametrize(("auto_assign", "action", "previous_draft", "assigned"), [
+        (True, "open", None, True),
+        (True, "update", None, False),
+        (True, "update", True, True),
+        (False, "open", None, False),
+        (False, "update", True, False),
+    ])
+    def test_robocat_assigns_itself_only_to_an_opened_mr_in_an_auto_assign_repo(
+            self, bot, mr, monkeypatch, auto_assign: bool, action: str,
+            previous_draft: bool | None, assigned: bool):
+        """Only "open" or leaving Draft with auto_assign brings Robocat to an unassigned MR."""
+        monkeypatch.setattr(bot.config.repo, "auto_assign", auto_assign)
+        monkeypatch.setattr(mr, "assignees", [dict(USERS[0])])
+
+        bot.process_event(GitlabEventData(
+            payload=GitlabMrEventData(
+                mr_id=mr.iid, mr_state="opened", action=action,
+                mr_previous_data={"state": None, "draft": previous_draft}),
+            event_type=GitlabEventType.merge_request))
+
+        assert (BOT_USERNAME in {a["username"] for a in mr.assignees}) is assigned
+        assert (mr.mock_comments() != []) is assigned
 
     @pytest.mark.parametrize(("jira_issues", "mr_state"), [
         ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"]}], {}),

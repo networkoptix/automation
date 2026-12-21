@@ -575,3 +575,47 @@ class TestUnassignFromOldMergeRequest:
 
         assert not manager.unassign_from_old_mr(self.MAX_AGE_DAYS)
         assert self.sent_assignee_ids(server) == [[self.DEVELOPER_ID]]
+
+
+class TestAssignToNewMergeRequest:
+    """Robocat assigns itself to a ready open MR, unless skipped or it was an assignee before."""
+
+    ROBOCAT_ID = 78
+    DEVELOPER_ID = 586
+
+    def server_and_manager(
+            self, state: str, draft: bool = False,
+            system_note: str | None = None) -> tuple[FakeGitLabServer, MergeRequestManager]:
+        """GitLab with one new MR of "developer" in state, assigned to the developer only."""
+        developer = {"id": self.DEVELOPER_ID, "username": "developer"}
+        robocat = {"id": self.ROBOCAT_ID, "username": BOT_USERNAME}
+        data = {**OPEN_MERGE_REQUEST_DATA, "state": state, "work_in_progress": draft,
+                "assignees": [developer]}
+        assigned = {**data, "assignees": [developer, robocat]}
+        server = FakeGitLabServer({("PUT", MERGE_REQUEST_PATH): (200, assigned)})
+        if system_note:
+            server.notes.append({
+                "id": 1, "body": system_note, "author": {"username": "developer"},
+                "created_at": "2026-10-28T12:00:00.000Z", "system": True})
+        return server, merge_request_manager(server, data)
+
+    @pytest.mark.parametrize(("state", "draft", "skip_authors", "system_note", "assigned"), [
+        ("opened", False, [], None, True),
+        ("opened", False, [], "assigned to @developer", True),
+        ("opened", False, ["Developer"], None, False),
+        ("closed", False, [], None, False),
+        ("opened", True, [], None, False),
+        ("opened", False, [], f"unassigned @{BOT_USERNAME}", False),
+        ("opened", False, [], f"assigned to @developer and unassigned @{BOT_USERNAME}", False),
+    ])
+    def test_new_mr_is_assigned(
+            self, state: str, draft: bool, skip_authors: list[str], system_note: str | None,
+            assigned: bool):
+        """Robocat joins the developer; not when skipped, closed, a draft or assigned before."""
+        server, manager = self.server_and_manager(state, draft, system_note)
+
+        assert manager.assign_to_new_mr(self.ROBOCAT_ID, skip_authors) is assigned
+
+        sent = [sorted(ids) for ids in TestUnassignFromOldMergeRequest.sent_assignee_ids(server)]
+        assert sent == ([[self.ROBOCAT_ID, self.DEVELOPER_ID]] if assigned else [])
+        assert manager.is_mr_assigned_to_current_user is assigned

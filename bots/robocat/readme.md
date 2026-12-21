@@ -15,9 +15,15 @@ Request merging routine and enforce some workflow rules. _Robocat_ does the foll
    `Closed` if the Issue doesn’t have Waiting for QA status in its workflow).
 6. Creates "**follow-up**" Merge Requests.
 
-Robocat only handles Merge Requests assigned to it. Note that any Merge Request assigned to Robocat
-must mention (using MR Title/Description or commit messages) Issues from at least one of the
-supported Projects. Supported Projects are defined in the bot's per-repo configuration
+Robocat only handles Merge Requests assigned to it. In repositories where the per-repo
+configuration sets `repo.auto_assign`, Robocat assigns itself to a Merge Request when it is opened
+as ready or when it leaves Draft, except the Merge Requests of the authors in
+`repo.auto_assign_skip_authors`. To stop Robocat on such a Merge Request, remove Robocat from the
+assignees: Robocat never assigns itself again to a Merge Request where it was an assignee before.
+Robocat does not see a Merge Request that is opened or leaves Draft while Robocat is down (for
+example, during a redeploy): assign Robocat to it by hand. Note that any Merge Request assigned to
+Robocat must mention (using MR Title/Description or commit messages) Issues from at least one of
+the supported Projects. Supported Projects are defined in the bot's per-repo configuration
 (`jira.project_mapping`) in `bots/robocat/robocat_config/repo_configs.py`, which is merged over
 the global `config.yaml` at startup.
 

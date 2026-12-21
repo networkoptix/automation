@@ -12,6 +12,7 @@ from automation_tools.checkers.config import AllowedVersionSet
 from automation_tools.jira import JiraAccessor
 from automation_tools.tests.fixtures import jira, repo_accessor
 from automation_tools.tests.gitlab_constants import (
+    BOT_USERID,
     BOT_USERNAME,
     DEFAULT_APIDOC_APPROVE_RULESET,
     DEFAULT_APPROVE_RULESET,
@@ -237,6 +238,7 @@ def bot(
             "post_processing": post_processing_rule,
         }
         bot._username = BOT_USERNAME
+        bot._user_id = BOT_USERID
         bot._repo = repo_accessor
         bot._project_manager = ProjectManager(project, bot._username, repo=bot._repo)
         bot._jira = jira

@@ -92,6 +92,8 @@ will check that the Merge Request complies to all the necessary criteria and the
 the merge, Merge Requests with the same changes will be created automatically for all other target
 branches determined by the `fixVersions` field of the Jira Issue.
 
+To stop Robocat on this Merge Request, remove @{bot_gitlab_username} from the assignees.
+
 You can ask the bot to perform some actions using comments to this Merge Request. To do this, add
 the comment with the following format:
 ```

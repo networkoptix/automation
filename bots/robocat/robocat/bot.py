@@ -113,6 +113,7 @@ class Bot(threading.Thread):
         raw_gitlab.auth()
         gitlab_user_info = raw_gitlab.users.get(logged_in_user(raw_gitlab).id)
         self._username = gitlab_user_info.username
+        self._user_id = gitlab_user_info.id
         committer = automation_tools.utils.User(
             email=gitlab_user_info.email, name=gitlab_user_info.name,
             username=gitlab_user_info.username)
@@ -490,10 +491,25 @@ class Bot(threading.Thread):
             return None
 
         mr_manager = self._project_manager.get_merge_request_manager_by_id(mr_id)
-        if not mr_manager.is_mr_assigned_to_current_user:
+        if (not mr_manager.is_mr_assigned_to_current_user
+                and not self._assign_to_new_mr(event_data, mr_manager)):
             return None
 
         return mr_manager
+
+    def _assign_to_new_mr(
+            self, event_data: GitlabEventData, mr_manager: MergeRequestManager) -> bool:
+        """Assign Robocat to an MR that opens ready or leaves Draft, if configured; True if so."""
+        if (not self.config.repo.auto_assign
+                or event_data.event_type != GitlabEventType.merge_request):
+            return False
+        payload = cast(GitlabMrEventData, event_data.payload)
+        left_draft = (payload.get("mr_previous_data") or {}).get("draft") is True
+        if payload.get("action") != "open" and not (
+                payload.get("action") == "update" and left_draft):
+            return False
+        return mr_manager.assign_to_new_mr(
+            self._user_id, self.config.repo.auto_assign_skip_authors)
 
     def _handle_mr_if_needed(
             self, current_mr_state: str, previous_mr_state: str, mr_manager: MergeRequestManager):

@@ -362,6 +362,11 @@ class MergeRequest:
         """When the MR was created."""
         return datetime.fromisoformat(self._gitlab_mr.created_at)
 
+    def add_assignee(self, user_id: int) -> None:
+        """Add a user to the assignees of the MR."""
+        self.set_assignees_by_ids(
+            {assignee["id"] for assignee in self._gitlab_mr.assignees} | {user_id})
+
     def unassign_current_user(self) -> None:
         """Remove the current user from the assignees of the MR."""
         self.set_assignees_by_ids({

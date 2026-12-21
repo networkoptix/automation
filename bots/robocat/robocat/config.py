@@ -32,6 +32,13 @@ class RepoConfig(BaseModel):
     unassign_after_days: int = Field(
         description="Robocat unassigns itself from an MR created this many days ago or more.",
         default=90, ge=1)
+    auto_assign: bool = Field(
+        description="Robocat assigns itself to each MR that opens ready or leaves Draft, unless "
+                    "it was an assignee before.",
+        default=False)
+    auto_assign_skip_authors: list[str] = Field(
+        description="GitLab usernames whose new MRs Robocat does not assign itself to.",
+        default=[])
 
 
 class ApprovalRuleConfig(BaseModel):
