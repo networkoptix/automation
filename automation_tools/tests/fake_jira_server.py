@@ -98,6 +98,7 @@ class FakeJiraServer(BaseAdapter):
         self.comments: list[tuple[str, str]] = []  # The Issue key and text of each new comment.
         self.failure: Exception | None = None  # Not None: every request raises it (no network).
         self.rate_limited_requests = 0  # The next so many requests get 429 "Too Many Requests".
+        self.not_found_requests: dict[str, int] = {}  # By method: so many Issue requests get 404.
 
     def status(self, key: str) -> str:
         """The status of an Issue now."""
@@ -132,6 +133,9 @@ class FakeJiraServer(BaseAdapter):
         if found is None:
             raise AssertionError(f"Unexpected Jira request: {method} {path}")
         issue = self.issues.get(found.group(1))
+        if self.not_found_requests.get(method, 0) > 0:  # Like Jira just after it created an Issue.
+            self.not_found_requests[method] -= 1
+            issue = None
         if issue is None:
             return jira_answer(request, 404, NOT_FOUND)
         offered = {item.identifier: item for item in self._transitions.get(
@@ -156,7 +160,7 @@ class FakeJiraServer(BaseAdapter):
         if (method, found.group(2)) == ("POST", "/transitions"):
             sent = request.body
             assert isinstance(sent, bytes | str), f"Unexpected transition request body: {sent!r}"
-            transition_id = json.loads(sent)["transition"]["id"]
+            transition_id = str(json.loads(sent)["transition"]["id"])  # Jira takes "31" or 31.
             assert transition_id in offered, f"Jira has no transition {transition_id} now"
             issue["fields"]["status"]["name"] = offered[transition_id].status
             self.transitions_made.append(offered[transition_id])
