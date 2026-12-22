@@ -34,6 +34,7 @@ STORED_NAMES = [
     "RebaseRejectedSourceBranchMissing", "RebaseRejectedCannotPush",
     "RebaseRejectedForcePushProtected", "WorkflowDescriptionTooLong", "UnassignedFromOldMr",
     "CommandProcessResult", "CannotSquashForInactiveAuthor", "CommandInfo", "CommandHelp",
+    "ApprovalsRemovedByGitLab",
 ]
 
 

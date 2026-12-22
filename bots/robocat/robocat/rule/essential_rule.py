@@ -118,6 +118,7 @@ class EssentialRule(BaseRule):
 
         approval_requirements = ApprovalRequirements(approvals_left=0)
         if not mr_manager.satisfies_approval_requirements(approval_requirements):
+            mr_manager.explain_approval_reset()
             mr_manager.ensure_wait_state(WaitReason.not_approved)
             return self.ExecutionResult.not_approved
 

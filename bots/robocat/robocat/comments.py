@@ -41,6 +41,7 @@ class Emoji(StrEnum):  # No @unique: names that share an emoji become aliases of
     JIRA_ISSUE_NOT_CLOSED = "warning"
     MERGE_REJECTED = "warning"
     REBASE_REJECTED = "warning"
+    APPROVALS_REMOVED = "warning"
     UNASSIGNED = "wave"
     WATCHING = "eyes"  # Reaction: Robocat looks after the MR.
     UNFINISHED_POST_MERGING = "point_up"  # Reaction: the post-merge work is not done yet.
@@ -628,6 +629,18 @@ To fix it, do one of these:
 - Allow force push for the source branch. Then write `@{bot_gitlab_username} process` in a
   comment, and Robocat tries again.
 - Rebase the branch yourself. Robocat tries again after the push.
+""")
+    ApprovalsRemovedByGitLab = CommentTemplate(
+        title="GitLab removed approvals",
+        emoji=Emoji.APPROVALS_REMOVED,
+        text="""
+GitLab removed the approvals of @{approvers} after Robocat pushed to the source branch (a rebase
+on `{target_branch}` or a squash of the commits). GitLab removes an approval when the patch ID of
+the Merge Request diff changes.
+
+{details}
+
+Approve this Merge Request again.
 """)
     FollowUpCreationSuccessful = CommentTemplate(
         title="Follow-up merge request added",

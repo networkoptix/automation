@@ -95,6 +95,7 @@ class Note:
         self.author = note_data["author"]["username"]
         self.created_at = note_data["created_at"]
         self.body = note_data["body"]
+        self.system = note_data.get("system", False)
         self.resolvable = note_data.get("resolvable", False)
         if self.resolvable and note_data.get("resolved", False):
             self.resolved_by = note_data.get("resolved_by", "")

@@ -79,6 +79,23 @@ class Project:
                 d["diff"] = re.sub(self.DIFF_LINE_NUMBER_REMOVER_RE, "", d["diff"])
         return hash(json.dumps(diff, sort_keys=True))
 
+    def get_file_diffs(self, base_sha: str, head_sha: str) -> dict[tuple[str, str], tuple] | None:
+        """The file diffs from base to head without hunk headers; None if any is cut or binary."""
+        comparison = self._gitlab_project.repository_compare(base_sha, head_sha, straight="true")
+        if comparison["compare_timeout"]:
+            return None
+        file_diffs = {}
+        for file_diff in comparison["diffs"]:
+            if (file_diff["collapsed"] or file_diff["too_large"]
+                    or file_diff["diff"].startswith("Binary files ")):
+                return None
+            lines = tuple(
+                line for line in file_diff["diff"].splitlines() if not line.startswith("@@"))
+            file_diffs[(file_diff["old_path"], file_diff["new_path"])] = (
+                file_diff["a_mode"], file_diff["b_mode"], file_diff["new_file"],
+                file_diff["renamed_file"], file_diff["deleted_file"], lines)
+        return file_diffs
+
     @lru_cache(maxsize=512)  # noqa: B019
     def get_user_ids(self, username: str) -> List[int]:
         user_ids = [user.id for user in self._gitlab_project.users.list(search=username)]

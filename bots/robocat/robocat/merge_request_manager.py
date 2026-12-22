@@ -3,9 +3,9 @@
 import dataclasses
 import logging
 import re
-import time
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
-from functools import lru_cache
+from functools import cache, lru_cache
 from typing import Any
 
 import automation_tools.bot_info
@@ -20,6 +20,7 @@ from gitlab.exceptions import (
     GitlabMRClosedError,
     GitlabMRRebaseError,
 )
+from gitlab.v4.objects import ProjectMergeRequestDiff
 
 import robocat.comments
 from robocat.action_reasons import CheckFailureReason, WaitReason
@@ -101,6 +102,11 @@ class MergeRequestCommitsData:
     messages: list[str]
 
 
+def _time(text: str) -> datetime:
+    """A GitLab time as a datetime."""
+    return datetime.fromisoformat(text)
+
+
 # NOTE: Hash and eq methods for this object should return different values for different object
 # instances in order to lru_cache is working right.
 class MergeRequestManager:
@@ -110,6 +116,14 @@ class MergeRequestManager:
         "Cannot push to source branch": Comment.RebaseRejectedCannotPush,
         "Source branch is protected from force push": Comment.RebaseRejectedForcePushProtected,
     }
+    _APPROVAL_RESET_RE = re.compile(r"reset approvals from (?P<users>.+) by pushing to the branch")
+    _APPROVAL_NOTE = "approved this merge request"
+    _DIFF_CHANGED = (
+        "- @{user}: the diff changed since the approval, in: {files}. Check these changes.")
+    _DIFF_SAME = (
+        "- @{user}: the diff did not change since the approval. GitLab computed a new patch ID "
+        "for the same diff (for example after a GitLab upgrade).")
+    _DIFF_UNKNOWN = "- @{user}: Robocat could not compare the diff with the diff at the approval."
 
     def __init__(self, mr: MergeRequest, current_user: str | None = None):
         logger.debug(f"Initialize MR manager for {mr.id}: '{mr.title}'")
@@ -533,6 +547,79 @@ class MergeRequestManager:
             self.add_comment(robocat.comments.Message(id=message_id, params=message_params))
         self.unset_wait_state()
 
+    def explain_approval_reset(self) -> None:
+        """Explain once why GitLab removed approvals of people after the last push by Robocat."""
+        if self._approvals_left() is None:
+            return
+        notes = self.notes(bot_only=False)
+        system_notes = [note for note in notes if note.system]
+        resets = [note for note in system_notes if self._APPROVAL_RESET_RE.match(note.body)]
+        if not resets or resets[-1].author != self._current_user:
+            return
+        reset = resets[-1]
+        if find_last_comment(
+                notes=notes,
+                message_id=Comment.ApprovalsRemovedByGitLab,
+                condition=lambda note: note.additional_data.get("reset_note_id") == reset.note_id):
+            return
+        match = self._APPROVAL_RESET_RE.match(reset.body)
+        assert match is not None
+        approved_after_reset = {
+            note.author for note in system_notes
+            if note.body.startswith(self._APPROVAL_NOTE)
+            and _time(note.created_at) > _time(reset.created_at)}
+        try:
+            users = sorted(
+                set(re.findall(r"@([\w.\-]+)", match["users"]))
+                - {self._current_user} - approved_after_reset - self._mr.approved_by())
+            if not users:
+                return
+            versions = self._mr.diff_versions()
+            if not versions or _time(versions[0].created_at) > _time(reset.created_at):
+                return
+            file_diffs = cache(self._get_project().get_file_diffs)
+            notes_before_reset = [
+                note for note in system_notes if _time(note.created_at) < _time(reset.created_at)]
+            details = [
+                self._diff_change_since_approval(user, notes_before_reset, versions, file_diffs)
+                for user in users]
+        except GitlabError as error:
+            logger.warning(f"{self}: Cannot explain the approval reset now: {error}")
+            return
+        self.add_comment(
+            robocat.comments.Message(Comment.ApprovalsRemovedByGitLab, {
+                "approvers": ", @".join(users),
+                "target_branch": self._mr.target_branch,
+                "details": "\n".join(details)}),
+            message_data={"reset_note_id": reset.note_id})
+
+    def _diff_change_since_approval(
+            self,
+            user: str,
+            notes_before_reset: list[Note],
+            versions: list[ProjectMergeRequestDiff],
+            file_diffs: Callable[[str, str], dict[tuple[str, str], tuple] | None]) -> str:
+        """One comment line: how the MR diff changed since the user's last approval."""
+        approvals = [
+            note for note in notes_before_reset
+            if note.author == user and note.body.startswith(self._APPROVAL_NOTE)]
+        approved = next((
+            version for version in versions
+            if approvals and _time(version.created_at) < _time(approvals[-1].created_at)), None)
+        if approved is None:
+            return self._DIFF_UNKNOWN.format(user=user)
+        before = file_diffs(approved.base_commit_sha, approved.head_commit_sha)
+        after = file_diffs(versions[0].base_commit_sha, versions[0].head_commit_sha)
+        if before is None or after is None:
+            return self._DIFF_UNKNOWN.format(user=user)
+        changed = sorted({
+            new_path for old_path, new_path in before.keys() | after.keys()
+            if before.get((old_path, new_path)) != after.get((old_path, new_path))})
+        if not changed:
+            return self._DIFF_SAME.format(user=user)
+        files = ", ".join(f"`{file}`" for file in changed)
+        return self._DIFF_CHANGED.format(user=user, files=files)
+
     def ensure_wait_state(self, reason) -> None:
         if reason == WaitReason.not_approved and self._approvals_left() is None:
             logger.info(f"{self}: GitLab still syncs the approvals; the next event checks them.")
@@ -718,8 +805,6 @@ class MergeRequestManager:
         if not self._mr.squash or len(list(self._mr.commits())) <= 1:
             return
 
-        approved_by = self._mr.approved_by()
-        logger.debug(f"{self}: squashing locally; approved_by {approved_by!r}")
         project = self._get_project(self._mr.source_branch_project_id, lazy=False)
         latest_diff = self._mr.latest_diff()
         commit_message = f"{self._mr.title}\n\n{self._mr.description}"
@@ -744,32 +829,6 @@ class MergeRequestManager:
 
             self.add_comment(robocat.comments.Message(id=Comment.CannotSquashLocally))
             return
-
-        if not self._restore_approvals(approvers=approved_by):
-            logger.warning(f"{self}: Cannot re-approve merge request.")
-            message = robocat.comments.Message(
-                id=Comment.CannotRestoreApprovals, params={"approvers": ", @".join(approved_by)})
-            self.add_comment(message)
-
-    @traced_step("restore approvals")
-    def _restore_approvals(self, approvers: set[str], first_try_delay_s: int = 5) -> bool:
-        """This function restores approvals for the Merge Requests. The presupposition is that no
-        user from the list passed via the `approvers` parameter has approved this Merge Request
-        yet. This presupposition may be false due to the race condition.
-        """
-
-        if first_try_delay_s:
-            time.sleep(first_try_delay_s)
-
-        is_ok = True
-        for user_name in approvers:
-            logger.debug(f"{self}: approving on behalf of {user_name!r}")
-            user_gitlab = self._gitlab.get_gitlab_object_for_user(user_name)
-            user_project = user_gitlab.get_project(self._mr.project_id)
-            mr = MergeRequest(user_project.get_raw_mr_by_id(self._mr.id), user_name)
-            is_ok &= mr.ensure_approve()
-
-        return is_ok
 
     def add_robocat_approval(self):
         if not self._mr.ensure_approve():

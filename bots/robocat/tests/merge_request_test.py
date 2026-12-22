@@ -3,6 +3,7 @@
 import http
 import json
 import urllib.parse
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import MagicMock
@@ -88,13 +89,16 @@ def mock_gitlab_response(
     return response
 
 
+Answer = tuple[int, Any] | Callable[[requests.PreparedRequest], tuple[int, Any]]
+
+
 class FakeGitLabServer(BaseAdapter):
     """A fake GitLab server under a real requests session: python-gitlab and Robocat stay real."""
 
-    def __init__(self, answers: dict[tuple[str, str], tuple[int, Any]]) -> None:
-        """Keep the fixed answers by (method, path); notes and award emoji change as on GitLab."""
+    def __init__(self, answers: Mapping[tuple[str, str], Answer]) -> None:
+        """Keep the answers by (method, path); notes and award emoji change as on GitLab."""
         super().__init__()
-        self.answers = answers
+        self.answers: dict[tuple[str, str], Answer] = dict(answers)
         self.notes: list[dict[str, Any]] = []
         self.award_emoji: list[dict[str, Any]] = [{  # Robocat sets it before it merges.
             "id": 7, "name": Emoji.UNFINISHED_POST_MERGING, "user": {"username": BOT_USERNAME}}]
@@ -144,7 +148,8 @@ class FakeGitLabServer(BaseAdapter):
             return mock_gitlab_response(request, 204, None)
         if (method, path) not in self.answers:
             raise AssertionError(f"Unexpected GitLab request: {method} {path}")
-        status, body = self.answers[(method, path)]
+        answer = self.answers[(method, path)]
+        status, body = answer(request) if callable(answer) else answer
         return mock_gitlab_response(request, status, body)
 
     def close(self):

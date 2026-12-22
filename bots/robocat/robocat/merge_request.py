@@ -380,6 +380,10 @@ class MergeRequest:
             assignee["id"] for assignee in self._gitlab_mr.assignees
             if assignee["username"] != self._current_user})
 
+    def diff_versions(self) -> list[ProjectMergeRequestDiff]:
+        """All diff versions of the MR, the newest first."""
+        return list(self._gitlab_mr.diffs.list(get_all=True))
+
     def latest_diff(self) -> ProjectMergeRequestDiff:
         lateset_diffs_list = self._gitlab_mr.diffs.list(per_page=1)
         assert len(lateset_diffs_list) > 0, (
