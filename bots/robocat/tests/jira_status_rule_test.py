@@ -26,6 +26,7 @@ from automation_tools.tests.fake_jira_server import (
 )
 from automation_tools.tests.fixtures import repo_accessor, repo_versions
 from automation_tools.tests.gitlab_constants import DEFAULT_JIRA_ISSUE_KEY, DEFAULT_USER
+from automation_tools.tests.mocks.merge_request import MergeRequestMock
 from robocat.bot import Bot
 from robocat.comments import Emoji
 from robocat.rule.base_rule import BaseRule
@@ -202,6 +203,23 @@ class TestJiraStatusRule:
         assert jira_server.transitions_made == transitions_made
 
     @pytest.mark.parametrize(("jira_issues", "mr_state"), [([vms_issue("Open")], READY_MR)])
+    @pytest.mark.parametrize(("other_mr_state", "final_status"), [
+        (DRAFT_MR, "In progress"),
+        (READY_MR, "In Review"),
+        ({**DRAFT_MR, "state": "closed"}, "In Review"),
+        ({**DRAFT_MR, "title": f"{DEFAULT_JIRA_ISSUE_KEY}0: Draft of another Issue"}, "In Review"),
+    ])
+    def test_ready_mr_waits_for_the_other_drafts_of_its_issue(
+            self, jira_status_rule, jira_server, mr_manager, project, other_mr_state,
+            final_status):
+        """The Issue goes to In Review only when no other open MR of the Issue is a draft."""
+        MergeRequestMock(project=project, **other_mr_state)
+
+        jira_status_rule.execute(mr_manager)
+
+        assert jira_server.status(DEFAULT_JIRA_ISSUE_KEY) == final_status
+
+    @pytest.mark.parametrize(("jira_issues", "mr_state"), [([vms_issue("Open")], READY_MR)])
     def test_log_names_the_jira_statuses(self, jira_status_rule, mr_manager, caplog):
         """The log names the statuses as Jira shows them, not by Robocat's standard keys."""
         caplog.set_level(logging.INFO, logger=JiraStatusRule.__module__)
@@ -252,12 +270,13 @@ class TestJiraStatusRule:
     @pytest.mark.parametrize(("jira_issues", "mr_state"), [
         # A follow-up MR that Robocat made.
         ([vms_issue("Open")], {**DRAFT_MR, "emojis_list": [Emoji.FOLLOWUP_MERGE_REQUEST]}),
-        # A merged MR, and an MR without commits.
+        # A merged MR, a closed MR, and an MR without commits.
         ([vms_issue("In progress")], {**READY_MR, "state": "merged"}),
+        ([vms_issue("Open")], {**DRAFT_MR, "state": "closed"}),
         ([vms_issue("Open")], {**DRAFT_MR, "commits_list": []}),
     ])
     def test_not_eligible(self, jira_status_rule, jira_server, mr_manager):
-        """Follow-up, merged and empty MRs do not move their Issues: Jira is not asked."""
+        """Follow-up, merged, closed and empty MRs do not move their Issues: Jira is not asked."""
         result = jira_status_rule.execute(mr_manager)
 
         assert result == JiraStatusRule.ExecutionResult.not_eligible

@@ -37,6 +37,15 @@ bot's per-repo configuration (`jira.project_mapping`) in
 `bots/robocat/robocat_config/repo_configs.py`, which is merged over the global `config.yaml` at
 startup.
 
+The only exception is the `jira_status` rule. If `enabled_rules` of the repository names it, the
+rule also moves the Jira Issues of Merge Requests that are not assigned to Robocat. It does not do
+this if Robocat was an assignee of the Merge Request before, or if the author is in
+`repo.auto_assign_skip_authors`. When Robocat starts, it does not check the drafts that are not
+assigned to it: the next change of the draft moves its Issues.
+
+If several open Merge Requests of the repository belong to one Jira Issue, the `jira_status` rule
+moves the Issue to "In Review" only when none of them is a draft.
+
 This bot relies on **webhooks** - it receives notification about changes in Merge Requests
 (changing of title, target branch, Draft status, adding new commits, etc.), about adding
 **comments** to the Merge Requests and about various **pipeline events**. This implies that if some

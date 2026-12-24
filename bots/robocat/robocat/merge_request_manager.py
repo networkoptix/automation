@@ -83,6 +83,7 @@ class MergeRequestData:
     sha: str
     url: str
     is_merged: bool
+    is_closed: bool
     has_commits: bool
     is_prepared: bool
     has_conflicts: bool
@@ -882,17 +883,7 @@ class MergeRequestManager:
         if self._mr.is_closed or self._mr.is_merged or self._mr.work_in_progress:
             return False
 
-        author = self._mr.author.username
-        if author.lower() in {skipped_author.lower() for skipped_author in skip_authors}:
-            logger.info(
-                f"{self}: New MR of {author}, who is in auto_assign_skip_authors; Robocat does "
-                "not assign itself.")
-            return False
-
-        if self._was_assignee():
-            logger.info(
-                f"{self}: Robocat was an assignee of this MR before; it does not assign itself "
-                "again.")
+        if self.is_opted_out(skip_authors):
             return False
 
         if self._became_ready_at() < ready_since or self._is_old(max_age_days):
@@ -911,6 +902,22 @@ class MergeRequestManager:
         logger.info(f"{self}: New MR; Robocat assigns itself.")
         self._mr.add_assignee(user_id)
         return True
+
+    def is_opted_out(self, skip_authors: list[str]) -> bool:
+        """Whether the author is in skip_authors, or Robocat was an assignee before."""
+        author = self._mr.author.username
+        if author.lower() in {skipped_author.lower() for skipped_author in skip_authors}:
+            logger.info(
+                f"{self}: The author {author} is in auto_assign_skip_authors; Robocat leaves "
+                "this MR alone.")
+            return True
+
+        if self._was_assignee():
+            logger.info(
+                f"{self}: Robocat was an assignee of this MR before; it leaves this MR alone.")
+            return True
+
+        return False
 
     def _was_assignee(self) -> bool:
         """Whether a GitLab system note shows that Robocat was ever an assignee of the MR."""

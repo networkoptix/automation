@@ -7,6 +7,7 @@ from pathlib import Path
 
 import automation_tools.jira
 import pytest
+from automation_tools.jira_helpers import JIRA_STATUS_OPEN, JIRA_STATUS_PROGRESS
 from automation_tools.tests.fake_jira_server import (
     JIRA_URL,
     FakeJiraServer,
@@ -131,3 +132,19 @@ def test_merged_issue_moves_by_the_workflow_of_its_project(monkeypatch, project,
     jira.get_issue(key).try_finalize()
 
     assert server.status(key) == workflow.after_merge
+
+
+def test_planned_aut_issue_moves_to_in_progress(monkeypatch):
+    """In AUT, the status before "In progress" is "Planned", not "Open"."""
+    server = FakeJiraServer(
+        [task("AUT-1", "Planned")],
+        {"AUT": {"Planned": [Transition("11", "Start work", "In progress")]}}, PROJECT_VERSIONS)
+    monkeypatch.setattr("jira.JIRA", jira_client_on(server))
+    jira = automation_tools.jira.JiraAccessor(
+        url=JIRA_URL, login="robocat", password="token", timeout=10, retries=0,
+        project_keys={*PROJECT_VERSIONS, "AUT"}, custom_project_configs=JIRA_PROJECT_CONFIGS)
+
+    assert jira.get_issue("AUT-1").has_status(JIRA_STATUS_OPEN)
+    assert jira.get_issue("AUT-1").move_to(JIRA_STATUS_PROGRESS)
+
+    assert server.status("AUT-1") == "In progress"

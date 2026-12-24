@@ -41,6 +41,7 @@ from robocat.pipeline import Job, JobStatus, Pipeline, PipelineStatus, PlayPipel
 from robocat.project_manager import ProjectManager
 from robocat.rule import ALL_RULES
 from robocat.rule.base_rule import RuleExecutionResultClass
+from robocat.rule.jira_status_rule import JiraStatusRule
 from robocat.telemetry.opentelemetry_tracing import (
     DELIVERY_DELAY_S,
     EVENT_LABEL,
@@ -519,9 +520,18 @@ class Bot(threading.Thread):
         mr_manager = self._project_manager.get_merge_request_manager_by_id(mr_id)
         if (not mr_manager.is_mr_assigned_to_current_user
                 and not self._assign_to_new_mr(event_data, mr_manager)):
+            self._move_jira_issues_of_unassigned_mr(event_data, mr_manager)
             return None
 
         return mr_manager
+
+    def _move_jira_issues_of_unassigned_mr(
+            self, event_data: GitlabEventData, mr_manager: MergeRequestManager):
+        """Run only the jira_status rule on an MR event, if configured and not opted out."""
+        if (event_data.event_type == GitlabEventType.merge_request
+                and JiraStatusRule.identifier in (self.config.enabled_rules or [])
+                and not mr_manager.is_opted_out(self.config.repo.auto_assign_skip_authors)):
+            self._execute_rules(mr_manager, [JiraStatusRule.identifier])
 
     def _assign_to_new_mr(
             self, event_data: GitlabEventData, mr_manager: MergeRequestManager) -> bool:

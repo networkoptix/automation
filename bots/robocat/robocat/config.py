@@ -39,7 +39,7 @@ class RepoConfig(BaseModel):
                     "belongs to another open MR.",
         default=False)
     auto_assign_skip_authors: list[str] = Field(
-        description="GitLab usernames whose new MRs Robocat does not assign itself to.",
+        description="GitLab usernames whose MRs Robocat leaves alone, unless it is an assignee.",
         default=[])
 
 

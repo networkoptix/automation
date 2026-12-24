@@ -232,6 +232,16 @@ class ProjectManager:
         return self._get_next_merge_request(
             my_reaction_emoji=Emoji.UNFINISHED_POST_MERGING)
 
+    def has_other_open_draft(self, issue_key: str, mr_id: int) -> bool:
+        """Whether a draft MR of the project, other than this MR, is open for the Jira Issue."""
+        raw_merge_requests = self._project.get_raw_mrs(
+            iterator=True, state="opened", search=issue_key, **{"in": "title,description"})
+        return any(
+            raw_mr.work_in_progress
+            and raw_mr.iid != mr_id
+            and issue_key in MergeRequest(raw_mr, self._current_user).issue_keys
+            for raw_mr in raw_merge_requests)
+
     def _get_next_merge_request(self, **kwargs) -> Generator[MergeRequest, None, None]:
         mrs = self._project.get_raw_mrs(iterator=True, **kwargs)
         for raw_mr in mrs:

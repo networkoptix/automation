@@ -50,8 +50,10 @@ class JiraStatusRule(BaseRule):
         "JiraStatusRuleExecutionResult", {
             "rule_execution_successful": (
                 "Robocat moves the Jira Issues with the MR: In Progress for a draft, In Review "
-                "when ready; this never blocks the merge"),
-            "not_eligible": "Merged, without commits, or a follow-up MR: no Jira Issue is moved",
+                "when ready and no other open MR of the Issue is a draft; this never blocks the "
+                "merge"),
+            "not_eligible": (
+                "Merged, closed, without commits, or a follow-up MR: no Jira Issue is moved"),
         })
 
     EPIC_TYPE = "Epic"  # Epics stay as they are: their status follows their Issues.
@@ -73,7 +75,8 @@ class JiraStatusRule(BaseRule):
     def _execute(self, mr_manager: MergeRequestManager) -> RuleExecutionResultClass:
         """Move each Jira Issue of the MR that is behind the draft state of the MR."""
         mr_data = mr_manager.data
-        if mr_data.is_merged or not mr_data.has_commits or mr_manager.is_follow_up():
+        if (mr_data.is_merged or mr_data.is_closed or not mr_data.has_commits
+                or mr_manager.is_follow_up()):
             return self.ExecutionResult.not_eligible
 
         state = MergeRequestState.Draft if mr_data.work_in_progress else MergeRequestState.Open
@@ -101,6 +104,11 @@ class JiraStatusRule(BaseRule):
                 continue
             before = issue.raw_status
             after = issue.status_name(target) or target  # The Jira name, as in the Jira UI.
+            if (target == JIRA_STATUS_REVIEW
+                    and self.project_manager.has_other_open_draft(issue_key, mr_manager.data.id)):
+                logger.info(f"{mr_manager}: The Jira Issue {issue_key} stays in {before!r}: "
+                            "another open MR of this Issue is a draft.")
+                return False
             if moved := issue.move_to(target):
                 logger.info(f"{mr_manager}: Moved the Jira Issue {issue_key} from {before!r} "
                             f"to {after!r}: the MR is {state.value}.")

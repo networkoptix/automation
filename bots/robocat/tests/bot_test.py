@@ -52,6 +52,7 @@ from tests.fixtures import (
     commit_message_rule,
     essential_rule,
     follow_up_rule,
+    jira_status_rule,
     job_status_rule,
     mr,
     mr_manager,
@@ -168,6 +169,52 @@ class TestBot:
         mr.prepared_at = "2026-10-28T15:42:30.293+03:00"  # GitLab has made the diff.
         bot.process_event(event)
         assert Emoji.WATCHING in [e.name for e in mr.awardemojis.list()]
+
+    @pytest.mark.parametrize("jira_issues", [
+        [{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "Open"}]])
+    @pytest.mark.parametrize(("mr_state", "event_type", "enabled_rules", "jira_status"), [
+        ({"assignees": [], "work_in_progress": True}, GitlabEventType.merge_request,
+         ["jira_status"], "In progress"),
+        ({"assignees": []}, GitlabEventType.merge_request, ["jira_status"], "In Review"),
+        ({"assignees": []}, GitlabEventType.pipeline, ["jira_status"], "Open"),
+        ({"assignees": []}, GitlabEventType.merge_request, None, "Open"),  # Not named.
+    ])
+    def test_mr_without_robocat_only_moves_its_jira_issue(
+            self, bot, mr, jira, jira_status_rule, event_type, enabled_rules, jira_status):
+        """Only an MR event moves the Issue, only if the config names the rule; no comment."""
+        bot._rules[jira_status_rule.identifier] = jira_status_rule
+        bot.config.enabled_rules = enabled_rules
+
+        bot.process_event(GitlabEventData(
+            payload=GitlabMrEventData(mr_id=mr.iid, mr_state="opened"), event_type=event_type))
+
+        assert jira.get_issue(DEFAULT_JIRA_ISSUE_KEY).raw_status == jira_status
+        assert mr.mock_comments() == []
+        assert not mr.awardemojis.list()
+
+    @pytest.mark.parametrize(("jira_issues", "mr_state"), [
+        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"], "state": "Open"}],
+         {"assignees": []}),
+    ])
+    @pytest.mark.parametrize(("was_unassigned", "is_skipped_author"), [
+        (True, False), (False, True)])
+    def test_opted_out_mr_keeps_its_jira_issue(
+            self, bot, mr, jira, jira_status_rule, monkeypatch, was_unassigned: bool,
+            is_skipped_author: bool):
+        """No Issue moves after Robocat was unassigned, or if the author is a skipped one."""
+        bot._rules[jira_status_rule.identifier] = jira_status_rule
+        bot.config.enabled_rules = ["jira_status"]
+        if was_unassigned:
+            mr.notes.create({"body": f"unassigned @{BOT_USERNAME}", "system": True})
+        if is_skipped_author:
+            monkeypatch.setattr(
+                bot.config.repo, "auto_assign_skip_authors", [mr.author["username"]])
+
+        bot.process_event(GitlabEventData(
+            payload=GitlabMrEventData(mr_id=mr.iid, mr_state="opened"),
+            event_type=GitlabEventType.merge_request))
+
+        assert jira.get_issue(DEFAULT_JIRA_ISSUE_KEY).raw_status == "Open"
 
     @pytest.mark.parametrize(("jira_issues", "mr_state"), [
         ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"]}], {}),

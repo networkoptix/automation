@@ -123,6 +123,7 @@ class NoteMock:
     resolvable: bool
     resolved: bool
     resolved_by: str
+    system: bool = False
 
     @property
     def _attrs(self):
@@ -147,7 +148,8 @@ class NotesManagerMock:
             author={"username": params.get("author", BOT_USERNAME)},
             resolvable=params.get("resolvable", False),
             resolved=params.get("resolved", None),
-            resolved_by=params.get("resolved_by", None))
+            resolved_by=params.get("resolved_by", None),
+            system=params.get("system", False))
 
         if not mock_discussion:
             discussion_params = {"body": params["body"], "position": None, "mock_resolved": True}
