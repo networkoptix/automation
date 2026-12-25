@@ -306,6 +306,7 @@ class MergeRequestMock:
         self.manager.gitlab = self.project.manager.gitlab
         # Allow MergeRequest.refresh() to re-fetch via manager.get().
         self.manager.get = lambda iid, **_: self.project.mergerequests.get(iid)
+        self.manager.list = self.project.mergerequests.list
         self.project.mergerequests.add_mock_mr(self)
 
         # Create notes manager and bind it to itself.

@@ -1,6 +1,7 @@
 ## Copyright 2018-present Network Optix, Inc. Licensed under MPL 2.0: www.mozilla.org/MPL/2.0/
 
 import queue
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock
@@ -171,28 +172,54 @@ class TestBot:
     @pytest.mark.parametrize(("jira_issues", "mr_state"), [
         ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"]}], {}),
     ])
-    @pytest.mark.parametrize(("auto_assign", "action", "previous_draft", "assigned"), [
-        (True, "open", None, True),
-        (True, "update", None, False),
-        (True, "update", True, True),
-        (False, "open", None, False),
-        (False, "update", True, False),
+    @pytest.mark.parametrize(("auto_assign", "event_type", "assigned"), [
+        (True, GitlabEventType.merge_request, True),
+        (True, GitlabEventType.pipeline, False),
+        (False, GitlabEventType.merge_request, False),
     ])
-    def test_robocat_assigns_itself_only_to_an_opened_mr_in_an_auto_assign_repo(
-            self, bot, mr, monkeypatch, auto_assign: bool, action: str,
-            previous_draft: bool | None, assigned: bool):
-        """Only "open" or leaving Draft with auto_assign brings Robocat to an unassigned MR."""
+    def test_robocat_assigns_itself_to_a_new_mr_in_an_auto_assign_repo(
+            self, bot, mr, monkeypatch, tmp_path, auto_assign: bool, event_type: GitlabEventType,
+            assigned: bool):
+        """Only an MR event with auto_assign brings Robocat to an unassigned MR."""
+        monkeypatch.setattr(bot.config.repo, "path", str(tmp_path / "repo"))
         monkeypatch.setattr(bot.config.repo, "auto_assign", auto_assign)
         monkeypatch.setattr(mr, "assignees", [dict(USERS[0])])
+        bot._auto_assign_since = bot._load_auto_assign_since()
+        mr.created_at = datetime.now(timezone.utc).isoformat()
 
         bot.process_event(GitlabEventData(
-            payload=GitlabMrEventData(
-                mr_id=mr.iid, mr_state="opened", action=action,
-                mr_previous_data={"state": None, "draft": previous_draft}),
-            event_type=GitlabEventType.merge_request))
+            payload=GitlabMrEventData(mr_id=mr.iid, mr_state="opened"), event_type=event_type))
 
         assert (BOT_USERNAME in {a["username"] for a in mr.assignees}) is assigned
         assert (mr.mock_comments() != []) is assigned
+
+    @pytest.mark.parametrize(("jira_issues", "mr_state"), [
+        ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"]}], {}),
+    ])
+    @pytest.mark.parametrize(("saved_time", "assigned"), [
+        ((datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(), True),
+        (None, False),
+        ("", False),
+    ], ids=["restart", "first start", "damaged file"])
+    def test_started_robocat_assigns_itself_to_a_missed_mr(
+            self, bot, mr, monkeypatch, tmp_path, saved_time: str | None, assigned: bool):
+        """After a restart Robocat takes an MR it missed; its first start takes no older MR."""
+        state_file = tmp_path / "repo.auto_assign_since"
+        if saved_time is not None:
+            state_file.write_text(saved_time)
+        monkeypatch.setattr(bot.config.repo, "path", str(tmp_path / "repo"))
+        monkeypatch.setattr(bot.config.repo, "auto_assign", True)
+        monkeypatch.setattr(mr, "assignees", [dict(USERS[0])])
+        created_at = datetime.now(timezone.utc) - timedelta(hours=1)
+        monkeypatch.setattr(mr, "created_at", created_at.isoformat())
+
+        bot._auto_assign_since = bot._load_auto_assign_since()
+        bot._enqueue_initial_open_mrs()
+        while not bot._mr_queue.empty():
+            bot.process_event(bot._mr_queue.get())
+
+        assert (BOT_USERNAME in {a["username"] for a in mr.assignees}) is assigned
+        assert datetime.fromisoformat(state_file.read_text()) == bot._auto_assign_since
 
     @pytest.mark.parametrize(("jira_issues", "mr_state"), [
         ([{"key": DEFAULT_JIRA_ISSUE_KEY, "branches": ["master"]}], {}),

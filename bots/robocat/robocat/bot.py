@@ -1,10 +1,11 @@
 ## Copyright 2018-present Network Optix, Inc. Licensed under MPL 2.0: www.mozilla.org/MPL/2.0/
 
+import itertools
 import logging
 import queue
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import cast
 
@@ -161,6 +162,7 @@ class Bot(threading.Thread):
         self._mr_queue = mr_queue
         self._polling = False  # By default assume that we are in the "webhook" mode.
         self._merge_requests_waiting_for_jira: set[int] = set()
+        self._auto_assign_since: datetime | None = None
 
     def handle(self, mr_manager: MergeRequestManager) -> tuple[list[str], str]:
         """Process the MR; return a line for each check and a summary of the result."""
@@ -324,9 +326,32 @@ class Bot(threading.Thread):
             mr_manager.update_unfinished_post_merging_flag(False)
         return results
 
+    def _load_auto_assign_since(self) -> datetime | None:
+        """When auto_assign was turned on here; a file next to the clone keeps it over restarts."""
+        state_file = Path(f"{self.config.repo.path}.auto_assign_since")
+        if not self.config.repo.auto_assign:
+            state_file.unlink(missing_ok=True)
+            return None
+        try:
+            return datetime.fromisoformat(state_file.read_text())
+        except (OSError, ValueError):
+            logger.info(f"No start time of auto-assign in {state_file}; it starts now.")
+        now = datetime.now(timezone.utc)
+        try:
+            state_file.write_text(now.isoformat())
+        except OSError as error:
+            logger.error(f"Cannot save the start time of auto-assign: {error}")
+        return now
+
     def _enqueue_initial_open_mrs(self):
         try:
-            for mr in self._project_manager.get_next_open_merge_request():
+            merge_requests = self._project_manager.get_next_open_merge_request()
+            if self._auto_assign_since:
+                merge_requests = itertools.chain(
+                    merge_requests,
+                    self._project_manager.get_next_ready_merge_request_without_robocat(
+                        self._auto_assign_since))
+            for mr in merge_requests:
                 self._mr_queue.put(
                     GitlabEventData(
                         payload=GitlabMrEventData(mr_id=mr.id, mr_state='opened'),
@@ -341,6 +366,7 @@ class Bot(threading.Thread):
             f"Robocat revision {automation_tools.bot_info.revision()}. Started for project "
             f"[{self._project_manager.data.name}].")
         self._polling = False
+        self._auto_assign_since = self._load_auto_assign_since()
         self._enqueue_initial_open_mrs()
         while True:
             self.process_event(self._mr_queue.get())
@@ -499,17 +525,13 @@ class Bot(threading.Thread):
 
     def _assign_to_new_mr(
             self, event_data: GitlabEventData, mr_manager: MergeRequestManager) -> bool:
-        """Assign Robocat to an MR that opens ready or leaves Draft, if configured; True if so."""
-        if (not self.config.repo.auto_assign
+        """Assign Robocat to an MR that became ready since auto_assign is on; True if so."""
+        if (not self._auto_assign_since
                 or event_data.event_type != GitlabEventType.merge_request):
             return False
-        payload = cast(GitlabMrEventData, event_data.payload)
-        left_draft = (payload.get("mr_previous_data") or {}).get("draft") is True
-        if payload.get("action") != "open" and not (
-                payload.get("action") == "update" and left_draft):
-            return False
         return mr_manager.assign_to_new_mr(
-            self._user_id, self.config.repo.auto_assign_skip_authors)
+            self._user_id, self.config.repo.auto_assign_skip_authors, self._auto_assign_since,
+            self.config.repo.unassign_after_days)
 
     def _handle_mr_if_needed(
             self, current_mr_state: str, previous_mr_state: str, mr_manager: MergeRequestManager):

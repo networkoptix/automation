@@ -16,7 +16,6 @@ class GitlabEventType(enum.Enum):
 
 class MrPreviousData(TypedDict):
     state: str | None
-    draft: NotRequired[bool | None]
 
 
 class GitlabMrRelatedEventData(TypedDict):
@@ -28,7 +27,6 @@ class GitlabMrEventData(GitlabMrRelatedEventData):
     # Omitted by the synthetic events the startup scan enqueues.
     mr_previous_data: NotRequired[MrPreviousData | None]
     code_changed: NotRequired[bool | None]
-    action: NotRequired[str | None]
 
 
 class GitlabPipelineEventData(GitlabMrRelatedEventData):

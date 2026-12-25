@@ -162,6 +162,13 @@ class MergeRequest:
     def target_branch_project_id(self) -> int:
         return self._gitlab_mr.target_project_id
 
+    def targets_branch_of_open_mr(self) -> bool:
+        """Whether another open MR of the same project merges the target branch of this MR."""
+        return any(
+            merge_request.source_project_id == self.target_branch_project_id
+            for merge_request in self._gitlab_mr.manager.list(
+                state="opened", source_branch=self.target_branch, iterator=True))
+
     @property
     def raw_gitlab_object(self) -> gitlab.Gitlab:
         return self._gitlab_mr.manager.gitlab

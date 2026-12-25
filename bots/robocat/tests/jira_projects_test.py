@@ -61,7 +61,7 @@ NXLIB = Workflow("Internal", "In Review", (  # NXLIB-549.
 SRE = Workflow("Task", "Review", tuple(TRANSITIONS["SRE"]["Review"]), "Done")
 NXUN = Workflow(  # No NXUN Issue was in "In Review" on 2026-11-10: its transitions are unknown.
     "Task", "In Development", tuple(TRANSITIONS["NXUN"]["In Development"]), "In Development")
-NO_REVIEW = Workflow("No review", "In progress", (), "In progress")  # AIMP, NXMAPS, FT.
+NO_REVIEW = Workflow("No review", "In progress", (), "In progress")  # AIMP, NXMAPS, FT, DOC.
 CLT = Workflow("No review", "In Progress", (), "In Progress")
 DOCDB = Workflow("No review", "In progress", (), "In progress")
 
@@ -88,6 +88,7 @@ PROJECT_WORKFLOWS: dict[str, tuple[Workflow, ...]] = {  # The issue types seen i
     "AIMP": (NO_REVIEW,),
     "NXMAPS": (NO_REVIEW,),
     "FT": (NO_REVIEW,),
+    "DOC": (NO_REVIEW,),
     "CLT": (CLT,),
     "DOCDB": (DOCDB,),
     "VI": (STANDARD_BUG,),  # VI-77, VI-80: the "In Review" transitions of VMS-63404.

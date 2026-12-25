@@ -3,6 +3,7 @@
 import dataclasses
 import logging
 import re
+from datetime import datetime
 from typing import Generator
 
 from git import GitCommandError
@@ -216,6 +217,16 @@ class ProjectManager:
 
     def get_next_open_merge_request(self) -> Generator[MergeRequest, None, None]:
         return self._get_next_merge_request(state='opened')
+
+    def get_next_ready_merge_request_without_robocat(
+            self, updated_since: datetime) -> Generator[MergeRequest, None, None]:
+        """Yield the open non-draft MRs updated since then that Robocat is not assigned to."""
+        raw_merge_requests = self._project.get_raw_mrs(
+            iterator=True, state="opened", wip="no", updated_after=updated_since.isoformat())
+        for raw_merge_request in raw_merge_requests:
+            merge_request = MergeRequest(raw_merge_request, self._current_user)
+            if self._current_user not in merge_request.assignees:
+                yield merge_request
 
     def get_next_unfinished_merge_request(self) -> Generator[MergeRequest, None, None]:
         return self._get_next_merge_request(

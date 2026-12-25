@@ -20,12 +20,22 @@ configuration sets `repo.auto_assign`, Robocat assigns itself to a Merge Request
 as ready or when it leaves Draft, except the Merge Requests of the authors in
 `repo.auto_assign_skip_authors`. To stop Robocat on such a Merge Request, remove Robocat from the
 assignees: Robocat never assigns itself again to a Merge Request where it was an assignee before.
-Robocat does not see a Merge Request that is opened or leaves Draft while Robocat is down (for
-example, during a redeploy): assign Robocat to it by hand. Note that any Merge Request assigned to
-Robocat must mention (using MR Title/Description or commit messages) Issues from at least one of
-the supported Projects. Supported Projects are defined in the bot's per-repo configuration
-(`jira.project_mapping`) in `bots/robocat/robocat_config/repo_configs.py`, which is merged over
-the global `config.yaml` at startup.
+Robocat also does not assign itself to a Merge Request that needs no approval, because it would
+merge this Merge Request without a review, or to one created `repo.unassign_after_days` ago or more.
+If a Merge Request targets the branch of another open Merge Request, Robocat waits: it assigns
+itself at the first change after the other Merge Request is merged or closed (for example, when
+GitLab changes the target branch).
+
+When Robocat starts, it also assigns itself to the Merge Requests that became ready while it was
+down (for example, during a redeploy). Robocat saves the time when `repo.auto_assign` was turned on
+in a file next to its clone of the repository. It does not assign itself to a Merge Request that
+became ready before this time.
+
+Note that any Merge Request assigned to Robocat must mention (using MR Title/Description or commit
+messages) Issues from at least one of the supported Projects. Supported Projects are defined in the
+bot's per-repo configuration (`jira.project_mapping`) in
+`bots/robocat/robocat_config/repo_configs.py`, which is merged over the global `config.yaml` at
+startup.
 
 This bot relies on **webhooks** - it receives notification about changes in Merge Requests
 (changing of title, target branch, Draft status, adding new commits, etc.), about adding

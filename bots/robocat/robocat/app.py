@@ -95,8 +95,7 @@ async def merge_request_event(event, mr_object):
         mr_previous_data=mr_previous_data,
         # From GitLab Webhook events documentation: "The field object_attributes.oldrev is only
         # available when there are actual code changes".
-        code_changed=is_code_changed,
-        action=mr_object.get("action"))
+        code_changed=is_code_changed)
     mr_queue.put(GitlabEventData(
         event_type=GitlabEventType.merge_request, payload=payload,
         event_time=gitlab_time(mr_object.get("actioned_at"))))

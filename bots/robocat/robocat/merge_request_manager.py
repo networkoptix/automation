@@ -816,8 +816,10 @@ class MergeRequestManager:
     def is_mr_assigned_to_current_user(self) -> bool:
         return self._current_user in self._mr.assignees
 
-    def assign_to_new_mr(self, user_id: int, skip_authors: list[str]) -> bool:
-        """Assign Robocat to the ready MR unless skipped or assigned before; True if it did."""
+    def assign_to_new_mr(
+            self, user_id: int, skip_authors: list[str], ready_since: datetime,
+            max_age_days: int) -> bool:
+        """Assign Robocat to an MR ready since then, unless a rule of auto-assign forbids it."""
         if self._mr.is_closed or self._mr.is_merged or self._mr.work_in_progress:
             return False
 
@@ -834,6 +836,19 @@ class MergeRequestManager:
                 "again.")
             return False
 
+        if self._became_ready_at() < ready_since or self._is_old(max_age_days):
+            return False
+
+        if self._mr.get_approvals_info().approvals_required == 0:
+            logger.info(f"{self}: The MR needs no approval; Robocat does not assign itself.")
+            return False
+
+        if self._mr.targets_branch_of_open_mr():
+            logger.info(
+                f"{self}: The target branch {self._mr.target_branch!r} belongs to another open "
+                "MR; Robocat does not assign itself.")
+            return False
+
         logger.info(f"{self}: New MR; Robocat assigns itself.")
         self._mr.add_assignee(user_id)
         return True
@@ -847,9 +862,20 @@ class MergeRequestManager:
             note.get("system") and "assigned" in note["body"] and mention.search(note["body"])
             for note in self._mr.notes_data())
 
+    def _became_ready_at(self) -> datetime:
+        """When the MR last left Draft, or was created if it never was a draft."""
+        return max((
+            datetime.fromisoformat(note["created_at"]) for note in self._mr.notes_data()
+            if note.get("system") and "as **ready**" in note["body"]),
+            default=self._mr.created_at)
+
+    def _is_old(self, max_age_days: int) -> bool:
+        """Whether the MR was created max_age_days ago or more."""
+        return datetime.now(timezone.utc) - self._mr.created_at >= timedelta(days=max_age_days)
+
     def unassign_from_old_mr(self, max_age_days: int) -> bool:
         """Unassign Robocat once from an MR created max_age_days ago or more; True if it did."""
-        if datetime.now(timezone.utc) - self._mr.created_at < timedelta(days=max_age_days):
+        if not self._is_old(max_age_days):
             return False
         if find_last_comment(notes=self.notes(), message_id=Comment.UnassignedFromOldMr):
             return False

@@ -121,6 +121,7 @@ def make_bot(monkeypatch, tmp_path, bot_config):
             bot._rules = {}
             bot._polling = False
             bot._mr_queue = queue.PriorityQueue()
+            bot._auto_assign_since = None
             bot.config = bot_config
 
         monkeypatch.setattr(Bot, "__init__", bot_init)

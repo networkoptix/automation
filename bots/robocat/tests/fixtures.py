@@ -245,6 +245,7 @@ def bot(
         bot._polling = False
         bot._mr_queue = queue.PriorityQueue()
         bot._merge_requests_waiting_for_jira = set()
+        bot._auto_assign_since = None
         bot.config = bot_config
 
     monkeypatch.setattr(Bot, "__init__", bot_init)

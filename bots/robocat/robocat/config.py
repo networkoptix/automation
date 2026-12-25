@@ -30,11 +30,13 @@ class RepoConfig(BaseModel):
     need_code_owner_approval: bool = Field(
         description="If code owner approval is needed for merging.", default=False)
     unassign_after_days: int = Field(
-        description="Robocat unassigns itself from an MR created this many days ago or more.",
+        description="Robocat unassigns itself from an MR created this many days ago or more, and "
+                    "does not assign itself to it.",
         default=90, ge=1)
     auto_assign: bool = Field(
         description="Robocat assigns itself to each MR that opens ready or leaves Draft, unless "
-                    "it was an assignee before.",
+                    "it was an assignee before, the MR needs no approval, or its target branch "
+                    "belongs to another open MR.",
         default=False)
     auto_assign_skip_authors: list[str] = Field(
         description="GitLab usernames whose new MRs Robocat does not assign itself to.",
