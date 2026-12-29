@@ -4,7 +4,7 @@ jira==3.10.5
 
 # Robocat webhook server (gidgetlab needs setuptools for pkg_resources)
 gidgetlab==1.0.0
-aiohttp==3.11.4
+aiohttp==3.14.5
 setuptools==80.8.0
 
 # Git, configuration and logging
